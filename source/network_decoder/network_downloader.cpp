@@ -368,8 +368,21 @@ void NetworkStreamDownloader::downloader_thread() {
 			// Util_log_save("net/dl", "dl next : " + std::to_string(cur_stream_index) + " " +
 			// std::to_string(block_reading));
 
+			// Glasstube: fetch a run of up to MAX_RUN_BLOCKS consecutive missing blocks in one request (inside the
+			// forward buffer window) instead of one 256 KiB block per request: each request costs a round trip plus
+			// the server's time to first byte, which dominated throughput on 3DS Wi-Fi.
+			u64 run_blocks = 1;
+			if (cur_stream->ready && cur_stream->len) {
+				int forward_buffer_block_num = std::max<int>(2, (MAX_CACHE_BLOCKS - 1) * var_forward_buffer_ratio);
+				u64 window_end = read_heads[cur_stream_index] / BLOCK_SIZE + forward_buffer_block_num;
+				while (run_blocks < MAX_RUN_BLOCKS && block_reading + run_blocks < cur_stream->block_num &&
+				       block_reading + run_blocks < window_end &&
+				       !cur_stream->downloaded_data.count(block_reading + run_blocks)) {
+					run_blocks++;
+				}
+			}
 			u64 start = block_reading * BLOCK_SIZE;
-			u64 end = cur_stream->ready ? std::min((block_reading + 1) * BLOCK_SIZE, cur_stream->len)
+			u64 end = cur_stream->ready ? std::min((block_reading + run_blocks) * BLOCK_SIZE, cur_stream->len)
 			                            : (block_reading + 1) * BLOCK_SIZE;
 			u64 expected_len = end - start;
 
@@ -429,6 +442,16 @@ void NetworkStreamDownloader::downloader_thread() {
 						}
 					}
 				}
+				if (cur_stream->ready && run_blocks > 1 && result.data.size() != expected_len &&
+				    result.data.size() >= BLOCK_SIZE && result.data.size() < expected_len) {
+					// short reply to a multi-block range: keep the complete blocks, fetch the rest next time
+					u64 full = result.data.size() / BLOCK_SIZE;
+					logger.warning(LOG_THREAD_STR, "short range reply, keeping " + std::to_string(full) + " of " +
+					                                   std::to_string(run_blocks) + " blocks");
+					run_blocks = full;
+					result.data.resize(full * BLOCK_SIZE);
+					expected_len = result.data.size();
+				}
 				if (cur_stream->ready && result.data.size() != expected_len) {
 					logger.error(LOG_THREAD_STR, "size discrepancy : " + std::to_string(expected_len) + " -> " +
 					                                 std::to_string(result.data.size()));
@@ -443,7 +466,15 @@ void NetworkStreamDownloader::downloader_thread() {
 					continue;
 				}
 				cur_stream->retry_cnt_left = NetworkStream::RETRY_CNT_MAX;
-				cur_stream->set_data(block_reading, std::move(result.data)); // data isn't accessed further down so we can move it
+				if (run_blocks <= 1) {
+					cur_stream->set_data(block_reading, std::move(result.data)); // data isn't accessed further down so we can move it
+				} else {
+					for (u64 k = 0; k < run_blocks; k++) {
+						size_t l = k * BLOCK_SIZE, r = std::min<size_t>(l + BLOCK_SIZE, result.data.size());
+						cur_stream->set_data(block_reading + k,
+						                     std::vector<u8>(result.data.begin() + l, result.data.begin() + r));
+					}
+				}
 				cur_stream->ready = true;
 			} else if (!result.fail) {
 				logger.error("net/dl", "stream returned: " + std::to_string(result.status_code));
@@ -456,6 +487,13 @@ void NetworkStreamDownloader::downloader_thread() {
 				cur_stream->evidence.note_failure(playback_diag::Cause::TRANSPORT, 0, start, end - 1, expected_len,
 				                                  0, cur_stream->read_head, cur_stream->len, result.error);
 				if (cur_stream->retry_cnt_left) {
+					// Glasstube: back off (0.3 s, 0.6 s, 1.2 s) so a short Wi-Fi drop does not use up every retry
+					int attempt = NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left;
+					for (int waited = 0; waited < (300 << attempt) && !thread_exit_requested &&
+					                     !cur_stream->quit_request;
+					     waited += 20) {
+						usleep(20000);
+					}
 					cur_stream->retry_cnt_left--;
 				} else {
 					cur_stream->error = true;

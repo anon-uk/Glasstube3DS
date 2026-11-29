@@ -128,6 +128,15 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 		}
 	}
 
+	// captions: fetched in parallel with the page (youtube_load_video_page, Glasstube)
+
+
+	return true;
+}
+
+// Glasstube: the captions request used to be a separate, sequential player call after the page had loaded (one
+// more round trip per video, repeated by the Android fallback). It is now sent together with next/player.
+static HttpRequest make_captions_request(const std::string &video_id) {
 	std::string captions_content;
 	std::map<std::string, std::string> caption_headers;
 
@@ -145,10 +154,13 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 
 	captions_content = std::regex_replace(captions_content, std::regex("%0"), language_code);
 	captions_content = std::regex_replace(captions_content, std::regex("%1"), country_code);
-	captions_content = std::regex_replace(captions_content, std::regex("%2"), res.id);
+	captions_content = std::regex_replace(captions_content, std::regex("%2"), video_id);
 
-	access_and_parse_json(
-	    [&]() { return http_post_json(get_innertube_api_url("player"), captions_content, caption_headers); },
+	return http_post_json_request(get_innertube_api_url("player"), captions_content, caption_headers);
+}
+static void parse_captions(char *json, YouTubeVideoDetail &res) {
+	parse_json_destructive(
+	    json,
 	    [&](Document &, RJson mweb_data) {
 		    RJson captions = mweb_data["captions"]["playerCaptionsTracklistRenderer"];
 
@@ -169,9 +181,7 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 			    res.caption_translation_languages.push_back(cur_lang);
 		    }
 	    },
-	    [&](const std::string &error) { debug_error((res.error = "[v-cap-mweb] " + error)); });
-
-	return true;
+	    [&](const std::string &error) { debug_error("[v-cap-mweb] " + error); });
 }
 
 static void extract_like_dislike_counts(RJson buttons, YouTubeVideoDetail &res) {
@@ -322,13 +332,12 @@ std::string format_with_commas(int number) {
 	return result;
 }
 
-void fetch_like_dislike_counts(const std::string &video_id, YouTubeVideoDetail &res) {
-	std::string api_url = "https://returnyoutubedislikeapi.com/votes?videoId=" + video_id;
-
-	std::map<std::string, std::string> headers;
-	auto response = http_get(api_url, headers);
-
-	logger.info("Raw JSON response", response.second);
+// Glasstube: Return YouTube Dislike is requested together with next/player/captions (youtube_load_video_page)
+// instead of a sequential call from extract_metadata(); `response` is (success, body) as from http_get()
+static HttpRequest make_like_dislike_request(const std::string &video_id) {
+	return http_get_request("https://returnyoutubedislikeapi.com/votes?videoId=" + video_id, {});
+}
+static void apply_like_dislike_counts(const std::pair<bool, std::string> &response, YouTubeVideoDetail &res) {
 
 	if (response.first) {
 		rapidjson::Document document;
@@ -444,8 +453,6 @@ static void extract_metadata(RJson data, YouTubeVideoDetail &res) {
 			}
 		}
 	}
-
-	fetch_like_dislike_counts(res.id, res);
 
 	RJson playlist_object = data["contents"]["singleColumnWatchNextResults"]["playlist"]["playlist"];
 	if (playlist_object.is_valid()) {
@@ -628,6 +635,8 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 		std::vector<HttpRequest> requests;
 		requests.push_back(http_post_json_request(urls[0], post_content, headers));
 		requests.push_back(http_post_json_request(urls[1], video_content, headers));
+		requests.push_back(make_captions_request(res.id));
+		requests.push_back(make_like_dislike_request(res.id));
 
 		results = thread_network_session_list.perform(requests);
 		for (int i = 0; i < 2; i++) {
@@ -660,6 +669,18 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 				debug_error(res.error);
 				success = false;
 			}
+		}
+
+		if (results.size() > 3) {
+			bool ok = !results[3].fail && results[3].status_code_is_success();
+			apply_like_dislike_counts({ok, std::string(results[3].data.begin(), results[3].data.end())}, res);
+		}
+		if (results.size() > 2 && !results[2].fail && results[2].status_code_is_success() &&
+		    !results[2].data.empty()) {
+			results[2].data.push_back('\0');
+			parse_captions((char *)&results[2].data[0], res);
+		} else {
+			debug_error("[v-cap] captions request failed");
 		}
 
 		// Fallback: If Android VR with auth returns UNPLAYABLE, retry with unauthenticated Android

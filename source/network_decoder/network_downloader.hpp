@@ -13,7 +13,7 @@ struct NetworkStream {
 	static constexpr u64 BLOCK_SIZE = 0x40000; // 256 KiB
 	static constexpr u64 NEW3DS_MAX_CACHE_BLOCKS = 12 * 1000 * 1000 / BLOCK_SIZE;
 	static constexpr u64 OLD3DS_MAX_CACHE_BLOCKS = 4 * 1000 * 1000 / BLOCK_SIZE;
-	static constexpr int RETRY_CNT_MAX = 1;
+	static constexpr int RETRY_CNT_MAX = 3; // Glasstube: was 1 (transport failures now back off between tries)
 	static u64 get_block_num(u64 size) { return (size + BLOCK_SIZE - 1) / BLOCK_SIZE; }
 
 	std::string url;
@@ -93,6 +93,7 @@ struct NetworkStream {
 class NetworkStreamDownloader {
   private:
 	static constexpr u64 BLOCK_SIZE = NetworkStream::BLOCK_SIZE;
+	static constexpr u64 MAX_RUN_BLOCKS = 4; // blocks fetched per request at most (1 MiB)
 	static constexpr const char *USER_AGENT = "Mozilla/5.0 (Linux; Android 11; Pixel 3a) AppleWebKit/537.36 (KHTML, "
 	                                          "like Gecko) Chrome/83.0.4103.101 Mobile Safari/537.36";
 
