@@ -44,6 +44,7 @@ double Draw_query_fps(void) {
 }
 
 extern "C" void memcpy_asm_4b(u8 *, u8 *);
+#include "ui/draw/tile565.hpp"
 
 int Draw_convert_to_pos(int height, int width, int img_height, int img_width, int pixel_size) {
 	int pos = img_width * height;
@@ -128,7 +129,13 @@ Result_with_string Draw_set_texture_data(Image_data *c2d_image, u8 *buf, int pic
 	c2d_image->subtex->bottom = 1.0 - y_max / (float)tex_size_y;
 	c2d_image->c2d.subtex = c2d_image->subtex;
 
-	if (pixel_size == 2) {
+	if (pixel_size == 2 && parse_start_width % 2 == 0 && pic_width % 2 == 0 && ((uintptr_t)buf & 3) == 0 &&
+	    tex_size_x % 8 == 0 && tex_size_y % 8 == 0) {
+		// Glasstube: whole 8x8 tiles per iteration (ui/draw/tile565.hpp)
+		tile565::copy_linear_to_tiled((uint16_t *)c2d_image->c2d.tex->data, tex_size_x, tex_size_y,
+		                              (const uint16_t *)buf + (size_t)parse_start_height * pic_width, pic_width,
+		                              pic_height - parse_start_height, parse_start_width, x_max, y_max);
+	} else if (pixel_size == 2) {
 		for (int k = 0; k < y_max; k++) {
 			for (int i = 0; i < x_max; i += 2) {
 				memcpy_asm_4b(&(((u8 *)c2d_image->c2d.tex->data)[c3d_pos + c3d_offset]),
@@ -187,6 +194,41 @@ Result_with_string Draw_set_texture_data(Image_data *c2d_image, u8 *buf, int pic
 
 	C3D_TexFlush(c2d_image->c2d.tex);
 
+	return result;
+}
+
+Result_with_string Draw_set_video_texture(Image_data *c2d_image, u8 *buf, int stride, int rows, int src_x, int width,
+                                          int height, int tex_size_x, int tex_size_y) {
+	Result_with_string result;
+	if (!c2d_image || !c2d_image->c2d.tex || !c2d_image->c2d.tex->data || !buf || stride <= 0 || rows <= 0 ||
+	    src_x < 0 || src_x >= stride || width <= 0 || height <= 0 || (src_x & 1) || (stride & 1) ||
+	    ((uintptr_t)buf & 3)) {
+		result.code = DEF_ERR_INVALID_ARG;
+		result.string = DEF_ERR_INVALID_ARG_STR;
+		return result;
+	}
+	if (width > stride - src_x) {
+		width = stride - src_x;
+	}
+	if (width > tex_size_x) {
+		width = tex_size_x;
+	}
+	if (height > rows) {
+		height = rows;
+	}
+	if (height > tex_size_y) {
+		height = tex_size_y;
+	}
+	tile565::copy_linear_to_tiled((uint16_t *)c2d_image->c2d.tex->data, tex_size_x, tex_size_y, (const uint16_t *)buf,
+	                              stride, rows, src_x, width, height);
+	c2d_image->subtex->width = (u16)width;
+	c2d_image->subtex->height = (u16)height;
+	c2d_image->subtex->left = 0.0;
+	c2d_image->subtex->top = 1.0;
+	c2d_image->subtex->right = width / (float)tex_size_x;
+	c2d_image->subtex->bottom = 1.0 - height / (float)tex_size_y;
+	c2d_image->c2d.subtex = c2d_image->subtex;
+	C3D_TexFlush(c2d_image->c2d.tex);
 	return result;
 }
 

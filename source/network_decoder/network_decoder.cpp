@@ -570,6 +570,9 @@ void NetworkDecoder::deinit() {
 	}
 	linearFree_concurrent(mvd_frame);
 	mvd_frame = NULL;
+	linearFree_concurrent(mvd_packet_buffer);
+	mvd_packet_buffer = NULL;
+	mvd_packet_capacity = 0;
 	buffered_pts_list.clear();
 	// for SW decoder
 	for (auto i : video_tmp_frames.deinit()) {
@@ -604,18 +607,36 @@ Result_with_string NetworkDecoder::init_output_buffer(bool is_mvd) {
 	}
 	const size_t MAX_RAW_BUFFER_SIZE = var_is_new3ds ? NEW_MAX_RAW_BUFFER_SIZE : OLD_MAX_RAW_BUFFER_SIZE;
 	if (is_mvd) {
-		int buffer_size = MAX_RAW_BUFFER_SIZE / (width * height * 2);
+		// Glasstube: keep at least MVD_MIN_FRAMES decoded frames queued at 720p (1.8 MB each) so short hardware
+		// decoder stalls do not show; if the heap cannot hold them all, play with what fits (>= 3) instead of failing
+		const size_t frame_bytes = (size_t)width * height * 2;
+		size_t budget = MAX_RAW_BUFFER_SIZE;
+		if (var_is_new3ds && frame_bytes * MVD_MIN_FRAMES > budget) {
+			budget = std::min<size_t>(frame_bytes * MVD_MIN_FRAMES, NEW_MAX_RAW_BUFFER_SIZE_HD);
+		}
+		int buffer_size = budget / frame_bytes;
 		if (buffer_size <= 10) {
 			logger.warning("decoder", "mvd buffer size too low:" + std::to_string(buffer_size));
 		}
 
-		std::vector<u8 *> init(buffer_size);
-		for (auto &i : init) {
-			i = (u8 *)malloc(width * height * 2);
-			if (!i) {
-				result.error_description = "malloc() failed while preallocating ";
-				goto fail;
+		std::vector<u8 *> init;
+		init.reserve(buffer_size);
+		for (int n = 0; n < buffer_size; n++) {
+			u8 *frame = (u8 *)malloc(frame_bytes);
+			if (!frame) {
+				break;
 			}
+			init.push_back(frame);
+		}
+		if ((int)init.size() < 3) {
+			for (auto i : init) {
+				free(i);
+			}
+			result.error_description = "malloc() failed while preallocating ";
+			goto fail;
+		}
+		if ((int)init.size() < buffer_size) {
+			logger.warning("decoder", "mvd frames limited by heap: " + std::to_string(init.size()));
 		}
 		video_mvd_tmp_frames.init(init);
 
@@ -970,7 +991,27 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 	int source_offset = 0;
 
 	AVPacket *packet_read = packet_buffer[VIDEO][0];
-	u8 *mvd_packet = (u8 *)linearAlloc_concurrent(packet_read->size);
+	// Glasstube: one reusable linear packet buffer (grown on demand) instead of a linearAlloc per frame, which
+	// fragmented the linear heap and was used without a NULL check. Start codes replace the 4-byte NAL lengths, so
+	// the packet never grows; the first frame also carries SPS/PPS from extradata.
+	size_t needed = (size_t)packet_read->size + 16;
+	if (mvd_first && decoder_context[VIDEO]->extradata) {
+		needed += decoder_context[VIDEO]->extradata_size + 16;
+	}
+	if (needed > mvd_packet_capacity) {
+		size_t new_capacity = std::max<size_t>(needed + needed / 2, 256 * 1024);
+		u8 *grown = (u8 *)linearAlloc_concurrent(new_capacity);
+		if (!grown) {
+			result.code = DEF_ERR_OUT_OF_LINEAR_MEMORY;
+			result.string = DEF_ERR_OUT_OF_LINEAR_MEMORY_STR;
+			result.error_description = "mvd packet buffer (" + std::to_string(new_capacity) + " bytes)";
+			return result;
+		}
+		linearFree_concurrent(mvd_packet_buffer);
+		mvd_packet_buffer = grown;
+		mvd_packet_capacity = new_capacity;
+	}
+	u8 *mvd_packet = mvd_packet_buffer;
 	if (mvd_first) {
 		// set extra data
 
@@ -1007,9 +1048,14 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 
 	while (source_offset + 4 < packet_read->size) {
 		// get nal size
-		int size = *((int *)(packet_read->data + source_offset));
+		int size;
+		memcpy(&size, packet_read->data + source_offset, 4); // may be unaligned
 		size = __builtin_bswap32(size);
 		source_offset += 4;
+		if (size < 0 || size > packet_read->size - source_offset) { // corrupt length: drop the rest of the packet
+			logger.caution("mvd", "bad nal size " + std::to_string(size));
+			break;
+		}
 
 		// set nal prefix 0x0 0x0 0x1
 		memset(mvd_packet + offset, 0x0, 0x2);
@@ -1061,7 +1107,6 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 	}
 
 	mvd_first = false;
-	linearFree_concurrent(mvd_packet);
 	mvd_packet = NULL;
 	av_packet_free(&packet_read);
 	packet_buffer[VIDEO].pop_front();

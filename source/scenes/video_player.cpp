@@ -98,6 +98,11 @@ std::string cur_playing_url = "";
 std::string vid_video_format = "n/a";
 std::string vid_audio_format = "n/a";
 Image_data vid_image[2];
+// Glasstube: columns 1024..1279 of a 720p frame (textures are at most 1024 wide); New 3DS only
+Image_data vid_image_right[2];
+bool vid_image_right_ready = false;
+constexpr int VID_TEX_SIZE = 1024;
+constexpr int VID_RIGHT_TEX_WIDTH = 256;
 int icon_thumbnail_handle = -1;
 C2D_Image vid_banner[2];
 C2D_Image vid_control[2];
@@ -729,6 +734,21 @@ debug_info_view =
 	    }
 	    Draw_c2d_image_set_filter(&vid_image[i], var_video_linear_filter);
     }
+    vid_image_right_ready = false;
+    if (var_is_new3ds) {
+	    bool ok = true;
+	    for (int i = 0; i < 2; i++) {
+		    vid_image_right[i] = Image_data();
+		    ok = ok && Draw_c2d_image_init(&vid_image_right[i], VID_RIGHT_TEX_WIDTH, VID_TEX_SIZE, GPU_RGB565).code == 0;
+		    if (vid_image_right[i].c2d.tex) {
+			    Draw_c2d_image_set_filter(&vid_image_right[i], var_video_linear_filter);
+		    }
+	    }
+	    vid_image_right_ready = ok;
+	    if (!ok) {
+		    logger.warning(DEF_SAPP0_INIT_STR, "720p right texture unavailable (linear memory)");
+	    }
+    }
 
     result = Draw_load_texture("romfs:/gfx/draw/video_player/banner.t3x", 61, vid_banner, 0, 2);
     if (result.code != 0) {
@@ -847,7 +867,11 @@ debug_info_view =
 
 	    for (int i = 0; i < 2; i++) {
 		    Draw_c2d_image_free(vid_image[i]);
+		    if (vid_image_right[i].c2d.tex) {
+			    Draw_c2d_image_free(vid_image_right[i]);
+		    }
 	    }
+	    vid_image_right_ready = false;
 
 	    logger.info(DEF_SAPP0_EXIT_STR, "Exited.");
     }
@@ -1866,7 +1890,7 @@ debug_info_view =
 		    if (var_is_new3ds && !is_available(video_p_value)) {
 			    auto it =
 			        std::find_if(available_qualities.rbegin(), available_qualities.rend(),
-			                     [&is_available](int quality) { return quality != 480 && is_available(quality); });
+			                     [&is_available](int quality) { return quality < 480 && is_available(quality); });
 			    if (it != available_qualities.rend()) {
 				    video_p_value = *it;
 			    } else {
@@ -3141,6 +3165,9 @@ debug_info_view =
 	    if (vid_already_init) {
 		    for (int i = 0; i < 2; i++) {
 			    Draw_c2d_image_set_filter(&vid_image[i], enabled);
+			    if (vid_image_right_ready) {
+				    Draw_c2d_image_set_filter(&vid_image_right[i], enabled);
+			    }
 		    }
 	    }
     }
@@ -3159,8 +3186,14 @@ debug_info_view =
 	    int texture_index = !texture_index_head;
 	    if (vid_play_request && network_decoder.ready && !audio_only_mode) {
 		    fps_hooks::render_video_drawn();
-		    Draw_texture(vid_image[texture_index].c2d, vid_x, vid_y, vid_tex_width[texture_index] * vid_zoom,
+		    int tex_w = vid_tex_width[texture_index];
+		    int left_w = std::min(tex_w, VID_TEX_SIZE);
+		    Draw_texture(vid_image[texture_index].c2d, vid_x, vid_y, left_w * vid_zoom,
 		                 vid_tex_height[texture_index] * vid_zoom);
+		    if (tex_w > VID_TEX_SIZE && vid_image_right_ready) { // 720p: the right 256 columns
+			    Draw_texture(vid_image_right[texture_index].c2d, vid_x + left_w * vid_zoom, vid_y,
+			                 (tex_w - VID_TEX_SIZE) * vid_zoom, vid_tex_height[texture_index] * vid_zoom);
+		    }
 		    // load_caption() (async thread) deletes and replaces the overlay under this lock on every language change
 		    small_resource_lock.lock();
 		    caption_overlay_view->cur_timestamp = vid_current_pos;
@@ -3277,7 +3310,7 @@ debug_info_view =
 		    result.error_description = error;
 		    return result;
 	    }
-	    bool hw = var_is_new3ds && (audio_only_mode || !separate || p.quality == 360 || p.quality == 480);
+	    bool hw = var_is_new3ds && (audio_only_mode || !separate || p.quality >= 360);
 	    return network_decoder.init_local(video, audio, stream_downloader, hw);
     }
     static void decode_thread(void *arg) {
@@ -3389,7 +3422,7 @@ debug_info_view =
 				        stream_downloader,
 				        playing_video_info.is_livestream ? playing_video_info.stream_fragment_len : -1,
 				        playing_video_info.needs_timestamp_adjusting(),
-				        var_is_new3ds && (video_p_value == 360 || video_p_value == 480));
+				        var_is_new3ds && video_p_value >= 360);
 			    } else if ((video_p_value == 360 || video_p_value == 480) && playing_video_info.both_stream_url != "") {
 				    // itag 18 (both_stream) of a long video takes too much time and sometimes leads to a crash
 				    result = network_decoder.init(
@@ -3937,8 +3970,22 @@ debug_info_view =
 					    if (!video_skip_drawing) {
 						    vid_tex_width[texture_index_head] = vid_width_org;
 						    vid_tex_height[texture_index_head] = vid_height_org;
-						    result = Draw_set_texture_data(&vid_image[texture_index_head], video, vid_width,
-						                                   vid_height_org, 1024, 1024, GPU_RGB565);
+						    // Glasstube: tile copy of the visible region; 720p frames use a second texture for
+						    // columns 1024+ (ui/draw/tile565.hpp)
+						    result = Draw_set_video_texture(&vid_image[texture_index_head], video, vid_width,
+						                                    vid_height, 0, std::min(vid_width_org, VID_TEX_SIZE),
+						                                    vid_height_org, VID_TEX_SIZE, VID_TEX_SIZE);
+						    if (result.code == 0 && vid_width_org > VID_TEX_SIZE) {
+							    if (vid_image_right_ready) {
+								    result = Draw_set_video_texture(&vid_image_right[texture_index_head], video,
+								                                    vid_width, vid_height, VID_TEX_SIZE,
+								                                    std::min(vid_width_org - VID_TEX_SIZE,
+								                                             VID_RIGHT_TEX_WIDTH),
+								                                    vid_height_org, VID_RIGHT_TEX_WIDTH, VID_TEX_SIZE);
+							    } else {
+								    vid_tex_width[texture_index_head] = VID_TEX_SIZE; // show the left part only
+							    }
+						    }
 						    if (result.code != 0) {
 							    logger.error(DEF_SAPP0_CONVERT_THREAD_STR,
 							                 "Draw_set_texture_data()..." + result.string + result.error_description,

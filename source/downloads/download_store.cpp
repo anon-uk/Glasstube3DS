@@ -20,7 +20,7 @@ const char *const FILE_META = "meta.txt";
 const char *const FILE_META_TMP = "meta.tmp";
 
 static const char META_MAGIC[] = "FTDL1";
-static const int SUPPORTED_QUALITIES[] = {144, 240, 360, 480};
+static const int SUPPORTED_QUALITIES[] = {144, 240, 360, 480, 720};
 
 // ------------------------------------------------------------------ ids / values
 bool is_valid_video_id(const std::string &video_id) {

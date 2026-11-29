@@ -40,6 +40,11 @@ void Draw_top_ui(void);
 
 void Draw_bot_ui(void);
 
+// Glasstube: uploads the visible `width` x `height` region at column `src_x` of a linear RGB565 video frame
+// (`stride` x `rows` pixels, 4-byte aligned) into an RGB565 texture and sets the subtexture to exactly that region
+// (the decoder's 16-pixel padding is no longer stretched into the picture). Used for the two halves of a 720p frame.
+Result_with_string Draw_set_video_texture(Image_data *c2d_image, u8 *buf, int stride, int rows, int src_x, int width,
+                                          int height, int tex_size_x, int tex_size_y);
 void Draw_texture(C2D_Image image, float x, float y, float x_size, float y_size);
 
 void Draw_texture(C2D_Image image, int abgr8888, float x, float y, float x_size, float y_size);
