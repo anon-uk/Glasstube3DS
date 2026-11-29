@@ -18,6 +18,7 @@ const std::vector<std::string> story_lines = {
     "ThirdTube stopped working",
     "then we, as the former ThirdTube",
     "now FourthTube community, took action.",
+    "Glasstube is a fork of FourthTube.",
 };
 
 const std::vector<std::pair<std::string, std::vector<std::string>>> credits = {
@@ -82,7 +83,7 @@ void About_init(void) {
 	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
 	                    (new RuleView(0, 0, 320, SMALL_MARGIN * 2)),
 	                    (new TextView(0, 0, 320, MIDDLE_FONT_INTERVAL))
-	                        ->set_text("FourthTube")
+	                        ->set_text("Glasstube")
 	                        ->set_x_alignment(TextView::XAlign::CENTER)
 	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
 	                    (new TextView(0, 0, 320, DEFAULT_FONT_INTERVAL))

@@ -1,14 +1,12 @@
-name: C/C++ CI
+name: Build
 
 on:
   push:
-    branches: [ main ]
   pull_request:
-    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
     container: devkitpro/devkitarm
 
@@ -19,7 +17,8 @@ jobs:
     - name: Upload binary
       uses: actions/upload-artifact@v4
       with:
-        name: Build
+        name: Glasstube
         path: |
-          FourthTube.3dsx
-          FourthTube.cia
+          Glasstube.3dsx
+          Glasstube_dev.cia
+        if-no-files-found: error

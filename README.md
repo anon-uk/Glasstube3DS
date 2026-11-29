@@ -1,4 +1,10 @@
-# FourthTube  
+# Glasstube
+
+A fork of [FourthTube](https://github.com/erievs/FourthTube) (itself a fork of ThirdTube) focused on stability, performance and a Material 3 Expressive UI.
+
+---
+
+# FourthTube (upstream README)
 
 A work-in-progress homebrew YouTube client for the 3DS  
 
