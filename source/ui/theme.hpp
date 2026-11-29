@@ -9,9 +9,11 @@
 #define THEME_RGB(hex) ((uint32_t)(0xFF000000u | ((hex) & 0xFF) << 16 | ((hex) & 0xFF00) | ((hex) >> 16 & 0xFF)))
 #define THEME_ALPHA(abgr, a) ((uint32_t)(((abgr) & 0x00FFFFFFu) | ((uint32_t)(a) & 0xFF) << 24))
 
-enum class ThemeId { GLACIER = 0, SLATE = 1, CORAL = 2, MINT = 3 };
-constexpr int THEME_COUNT = 4;
-constexpr ThemeId THEME_DEFAULT = ThemeId::SLATE;
+// Glasstube: M3_DARK / M3_LIGHT are Material 3 (Expressive) tonal schemes from the M3 baseline palette, with larger
+// corner radii (ThemeTokens::shape). M3_DARK is the default for new installs; saved OpenTube themes are kept.
+enum class ThemeId { GLACIER = 0, SLATE = 1, CORAL = 2, MINT = 3, M3_DARK = 4, M3_LIGHT = 5 };
+constexpr int THEME_COUNT = 6;
+constexpr ThemeId THEME_DEFAULT = ThemeId::M3_DARK;
 
 struct ThemeTokens {
 	const char *key;  // stable settings value
@@ -27,6 +29,8 @@ struct ThemeTokens {
 	float amb, tint_op; // ambient glow strength and tint opacity
 	// derived (theme.cpp): opaque accent-soft over the ground, pressed tone of raised controls
 	uint32_t acc_soft_on_bg, pressed;
+	// Glasstube: corner radius multiplier applied by the modern:: shape primitives (1 = OpenTube shapes)
+	float shape;
 };
 
 extern ThemeId var_theme;

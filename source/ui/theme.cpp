@@ -19,7 +19,8 @@ namespace {
 // alpha of an rgba() reference token, 0..255
 constexpr uint32_t A(float a) { return (uint32_t)(a * 255 + 0.5f); }
 
-ThemeTokens make(ThemeTokens t, float acc_soft_alpha) {
+ThemeTokens make(ThemeTokens t, float acc_soft_alpha, float shape = 1.0f) {
+	t.shape = shape;
 	// --acc-soft is translucent in the dark themes: the opaque value over the ground is used where a flat fill is
 	// needed (selected rows); the translucent one is kept for pills drawn over surfaces
 	if (acc_soft_alpha < 1) {
@@ -40,7 +41,7 @@ const ThemeTokens THEMES[THEME_COUNT] = {
           THEME_RGB(0x0b6b45), THEME_RGB(0x8f5200), THEME_RGB(0xb8291f), THEME_RGB(0xffffff),
           THEME_RGB(0xe9f0fb), THEME_RGB(0x2f6df2), THEME_RGB(0x0b1526), THEME_RGB(0xffffff), THEME_RGB(0xdde5f0),
           THEME_ALPHA(THEME_RGB(0x000000), A(.16f)),
-          .34f, .92f, 0, 0},
+          .34f, .92f, 0, 0, 1.0f},
          1.0f),
     make({"slate", "Slate", false,
           THEME_RGB(0x19212f), THEME_RGB(0x212b3c), THEME_RGB(0x2b3649), THEME_RGB(0x2f3b50),
@@ -49,7 +50,7 @@ const ThemeTokens THEMES[THEME_COUNT] = {
           THEME_RGB(0x3fcf8e), THEME_RGB(0xf5b43d), THEME_RGB(0xff6b5e), THEME_RGB(0x2b0703),
           THEME_RGB(0x131b28), THEME_RGB(0x3f73c4), THEME_RGB(0xeef3fb), THEME_RGB(0x19212f), THEME_RGB(0x323e54),
           THEME_ALPHA(THEME_RGB(0x000000), A(.45f)),
-          .55f, .88f, 0, 0},
+          .55f, .88f, 0, 0, 1.0f},
          .18f),
     make({"coral", "Coral", false,
           THEME_RGB(0x1c1917), THEME_RGB(0x26221f), THEME_RGB(0x322d2a), THEME_RGB(0x37312d),
@@ -58,7 +59,7 @@ const ThemeTokens THEMES[THEME_COUNT] = {
           THEME_RGB(0x62d493), THEME_RGB(0xf7b545), THEME_RGB(0xff5a4a), THEME_RGB(0x2b0703),
           THEME_RGB(0x17130f), THEME_RGB(0xd27a4c), THEME_RGB(0xf8f3ee), THEME_RGB(0x1c1917), THEME_RGB(0x3b3532),
           THEME_ALPHA(THEME_RGB(0x000000), A(.5f)),
-          .6f, .7f, 0, 0},
+          .6f, .7f, 0, 0, 1.0f},
          .17f),
     make({"mint", "Mint Ink", false,
           THEME_RGB(0x07111f), THEME_RGB(0x0d1a2d), THEME_RGB(0x152540), THEME_RGB(0x1a2a45),
@@ -67,8 +68,30 @@ const ThemeTokens THEMES[THEME_COUNT] = {
           THEME_RGB(0x37e6b0), THEME_RGB(0xffc24b), THEME_RGB(0xff6b7d), THEME_RGB(0x2d0710),
           THEME_RGB(0x050d19), THEME_RGB(0x11917c), THEME_RGB(0x37e6b0), THEME_RGB(0x03261b), THEME_RGB(0x1d2f4d),
           THEME_ALPHA(THEME_RGB(0x000000), A(.55f)),
-          .62f, .82f, 0, 0},
+          .62f, .82f, 0, 0, 1.0f},
          .15f),
+    // Glasstube Material 3 Expressive schemes (M3 baseline tonal palette, primary #6750A4). Token mapping:
+    // bg = surface, surf = surface-container, surf2 = surface-container-high, line = outline-variant,
+    // tx/tx2/tx3 = on-surface / on-surface-variant / outline, acc = primary, acc_ink = on-primary,
+    // acc_soft = primary-container, sel = secondary-container, kc = surface-container-highest, top = lowest.
+    make({"m3dark", "M3 Dark", false,
+          THEME_RGB(0x141218), THEME_RGB(0x211f26), THEME_RGB(0x2b2930), THEME_RGB(0x49454f),
+          THEME_RGB(0xe6e0e9), THEME_RGB(0xcac4d0), THEME_RGB(0x938f99),
+          THEME_RGB(0xd0bcff), THEME_RGB(0x381e72), THEME_RGB(0x4f378b), THEME_RGB(0xd0bcff),
+          THEME_RGB(0x7dd99b), THEME_RGB(0xf5c065), THEME_RGB(0xf2b8b5), THEME_RGB(0x601410),
+          THEME_RGB(0x0f0d13), THEME_RGB(0x7f67be), THEME_RGB(0x4a4458), THEME_RGB(0xe8def8), THEME_RGB(0x36343b),
+          THEME_ALPHA(THEME_RGB(0x000000), A(.5f)),
+          .5f, .85f, 0, 0, 1.0f},
+         1.0f, 1.45f),
+    make({"m3light", "M3 Light", true,
+          THEME_RGB(0xfef7ff), THEME_RGB(0xf3edf7), THEME_RGB(0xece6f0), THEME_RGB(0xcac4d0),
+          THEME_RGB(0x1d1b20), THEME_RGB(0x49454f), THEME_RGB(0x79747e),
+          THEME_RGB(0x6750a4), THEME_RGB(0xffffff), THEME_RGB(0xeaddff), THEME_RGB(0x4f378b),
+          THEME_RGB(0x146c2e), THEME_RGB(0x7d5700), THEME_RGB(0xb3261e), THEME_RGB(0xffffff),
+          THEME_RGB(0xf7f2fa), THEME_RGB(0x6750a4), THEME_RGB(0xe8def8), THEME_RGB(0x1d192b), THEME_RGB(0xe6e0e9),
+          THEME_ALPHA(THEME_RGB(0x000000), A(.14f)),
+          .3f, .9f, 0, 0, 1.0f},
+         1.0f, 1.45f),
 };
 } // namespace
 

@@ -566,8 +566,13 @@ void NetworkDecoder::deinit() {
 	}
 	// for HW decoder
 	for (auto i : video_mvd_tmp_frames.deinit()) {
-		free(i);
+		if (mvd_frames_linear) {
+			linearFree_concurrent(i);
+		} else {
+			free(i);
+		}
 	}
+	mvd_frames_linear = false;
 	linearFree_concurrent(mvd_frame);
 	mvd_frame = NULL;
 	linearFree_concurrent(mvd_packet_buffer);
@@ -621,12 +626,34 @@ Result_with_string NetworkDecoder::init_output_buffer(bool is_mvd) {
 
 		std::vector<u8 *> init;
 		init.reserve(buffer_size);
+		// Glasstube zero-copy path: queue frames in linear memory so the hardware decoder renders straight into them
+		// (no 1.8 MB copy per 720p frame on the decode thread). Leaves MVD_LINEAR_RESERVE free for textures and
+		// audio; with fewer than 3 frames possible it falls back to heap frames plus one linear staging frame.
+		mvd_frames_linear = false;
 		for (int n = 0; n < buffer_size; n++) {
-			u8 *frame = (u8 *)malloc(frame_bytes);
+			if (linearSpaceFree() < frame_bytes + MVD_LINEAR_RESERVE) {
+				break;
+			}
+			u8 *frame = (u8 *)linearAlloc_concurrent(frame_bytes);
 			if (!frame) {
 				break;
 			}
 			init.push_back(frame);
+		}
+		if ((int)init.size() >= 3) {
+			mvd_frames_linear = true;
+		} else {
+			for (auto i : init) {
+				linearFree_concurrent(i);
+			}
+			init.clear();
+			for (int n = 0; n < buffer_size; n++) {
+				u8 *frame = (u8 *)malloc(frame_bytes);
+				if (!frame) {
+					break;
+				}
+				init.push_back(frame);
+			}
 		}
 		if ((int)init.size() < 3) {
 			for (auto i : init) {
@@ -636,14 +663,19 @@ Result_with_string NetworkDecoder::init_output_buffer(bool is_mvd) {
 			goto fail;
 		}
 		if ((int)init.size() < buffer_size) {
-			logger.warning("decoder", "mvd frames limited by heap: " + std::to_string(init.size()));
+			logger.warning("decoder", std::string("mvd frames limited by ") + (mvd_frames_linear ? "linear" : "heap") +
+			                              " memory: " + std::to_string(init.size()));
 		}
+		logger.info("decoder", std::string("mvd output ") + (mvd_frames_linear ? "zero-copy" : "copied") + ", " +
+		                           std::to_string(init.size()) + " frames");
 		video_mvd_tmp_frames.init(init);
 
-		mvd_frame = (u8 *)linearAlloc_concurrent(width * height * 2);
-		if (!mvd_frame) {
-			result.error_description = "malloc() failed while preallocating ";
-			goto fail;
+		if (!mvd_frames_linear) {
+			mvd_frame = (u8 *)linearAlloc_concurrent(width * height * 2);
+			if (!mvd_frame) {
+				result.error_description = "malloc() failed while preallocating ";
+				goto fail;
+			}
 		}
 	} else {
 		int buffer_size = MAX_RAW_BUFFER_SIZE / (width * height * 1.5);
@@ -1069,7 +1101,9 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 		source_offset += size;
 	}
 
-	config.physaddr_outdata0 = osConvertVirtToPhys(mvd_frame);
+	// zero-copy: render into the next queue slot itself (free: decode_video checked the queue is not full)
+	u8 *mvd_target = mvd_frames_linear ? video_mvd_tmp_frames.get_next_pushed() : mvd_frame;
+	config.physaddr_outdata0 = osConvertVirtToPhys(mvd_target);
 
 	result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
 
@@ -1099,7 +1133,12 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 		mvdstdRenderVideoFrame(&config, true);
 
 		if (!mvd_first) { // when changing video, it somehow outputs a frame of previous video, so ignore the first one
-			memcpy_asm(video_mvd_tmp_frames.get_next_pushed(), mvd_frame, (*width * *height * 2) / 32 * 32);
+			if (mvd_frames_linear) {
+				// the hardware wrote behind the CPU cache: drop stale lines before the converter reads the frame
+				GSPGPU_InvalidateDataCache(mvd_target, *width * *height * 2);
+			} else {
+				memcpy_asm(video_mvd_tmp_frames.get_next_pushed(), mvd_frame, (*width * *height * 2) / 32 * 32);
+			}
 			video_mvd_tmp_frames.push();
 		}
 	} else {

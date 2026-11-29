@@ -87,8 +87,8 @@ DIAG_APP_TITLE				:= Glasstube
 # r14a: the user-facing long name is plain OpenTube; upstream attribution stays in the publisher (APP_AUTHOR)
 DIAG_APP_DESCRIPTION			:= YouTube client for 3DS
 DIAG_RSF_APP_TITLE			:= Glasstube
-DIAG_ICON				:= resource/opentube/icon.png
-DIAG_BANNER_IMAGE			:= resource/opentube/banner.png
+DIAG_ICON				:= resource/glasstube/icon.png
+DIAG_BANNER_IMAGE			:= resource/glasstube/banner.png
 # OpenTube r14a: custom boot branding TEMPORARILY SUSPENDED. r14 packed resource/opentube/logo.bin
 # (scripts/make_opentube_logo.py), which rewrote darc texels but kept the old HMAC-SHA256 trailer that follows the
 # darc (ctr-logobuilder buildlogo.sh layout), and HOME Menu panicked at launch. Until a logo with correct

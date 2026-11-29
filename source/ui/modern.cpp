@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "ui/draw/draw.hpp"
+#include "ui/theme.hpp"
 
 namespace modern {
 
@@ -26,8 +27,13 @@ void pie(float cx, float cy, float r, float a0, float a1, u32 color) {
 		         color);
 	}
 }
+// Glasstube: theme corner scale (Material 3 Expressive themes use rounder shapes; pills stay pills)
+static inline float shape_scale() {
+	float k = theme_cur().shape;
+	return k > 0 ? k : 1.0f;
+}
 void round_rect(float x, float y, float w, float h, float r, u32 color) {
-	r = std::min(r, std::min(w, h) / 2);
+	r = std::min(r * shape_scale(), std::min(w, h) / 2);
 	if (r < 0.5f) {
 		rect(x, y, w, h, color);
 		return;
@@ -41,7 +47,7 @@ void round_rect(float x, float y, float w, float h, float r, u32 color) {
 	pie(x + r, y + h - r, r, 90, 180, color);
 }
 void round_rect_top(float x, float y, float w, float h, float r, u32 color) {
-	r = std::min(r, std::min(w / 2, h));
+	r = std::min(r * shape_scale(), std::min(w / 2, h));
 	rect(x + r, y, w - 2 * r, r, color);
 	rect(x, y + r, w, h - r, color);
 	pie(x + r, y + r, r, 180, 270, color);
@@ -62,7 +68,7 @@ void ring(float cx, float cy, float r, float t, u32 color, float from_deg, float
 	}
 }
 void round_rect_outline(float x, float y, float w, float h, float r, float t, u32 color) {
-	r = std::min(r, std::min(w, h) / 2);
+	r = std::min(r * shape_scale(), std::min(w, h) / 2);
 	if (r < t) {
 		rect(x, y, w, t, color), rect(x, y + h - t, w, t, color);
 		rect(x, y + t, t, h - 2 * t, color), rect(x + w - t, y + t, t, h - 2 * t, color);
@@ -100,7 +106,7 @@ static void corner_fan(float px, float py, float cx, float cy, float r, float a0
 	}
 }
 void corner_mask(float x, float y, float w, float h, float r, u32 ground) {
-	r = std::min(r, std::min(w, h) / 2);
+	r = std::min(r * shape_scale(), std::min(w, h) / 2);
 	if (r < 0.5f) {
 		return;
 	}
@@ -110,6 +116,7 @@ void corner_mask(float x, float y, float w, float h, float r, u32 ground) {
 	corner_fan(x, y + h, x + r, y + h - r, r, 90, 180, ground);
 }
 void corner_mask_one(int which, float px, float py, float r, u32 ground) {
+	r *= shape_scale();
 	static const float dx[4] = {1, -1, -1, 1}, dy[4] = {1, 1, -1, -1}, a0[4] = {180, 270, 0, 90};
 	corner_fan(px, py, px + dx[which] * r, py + dy[which] * r, r, a0[which], a0[which] + 90, ground);
 }

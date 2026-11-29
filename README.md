@@ -1,37 +1,22 @@
-# OpenTube
+# Glasstube
 
-![OpenTube banner](resource/opentube/banner.png)
+![Glasstube banner](resource/glasstube/banner.png)
 
 Watch YouTube on your Nintendo 3DS or 2DS without opening the browser.
 
-OpenTube is a fork of [FourthTube](https://github.com/erievs/FourthTube). It keeps the playback engine and gives the app a new interface, offline downloads and a few things to make it easier to use day to day.
+Glasstube is a fork of [OpenTube](https://github.com/krsvc/OpenTube), which is a fork of [FourthTube](https://github.com/erievs/FourthTube) (itself a continuation of ThirdTube). It keeps OpenTube's interface, offline downloads and diagnostics, and focuses on New 3DS playback and a Material 3 Expressive look.
 
-**[Download CIA](https://github.com/krsvc/OpenTube/releases/latest/download/OpenTube.cia)** · [All downloads](https://github.com/krsvc/OpenTube/releases/latest)
+**[Download CIA](https://github.com/anon-uk/Glasstube3DS/releases/latest/download/Glasstube.cia)** · [All downloads](https://github.com/anon-uk/Glasstube3DS/releases/latest)
 
-## What's different?
+## What's different from OpenTube?
 
-- A redesigned interface with four themes: Glacier, Slate, Coral and Mint Ink.
-- Download videos and watch them offline.
-- Save liked videos on your console. These are local bookmarks, not likes on your YouTube account.
-- Check for new OpenTube releases from the settings menu.
+- 720p on New 3DS (experimental, hardware decoder). The New 3DS decoder is reported to reach about 20 fps at 720p, so 480p is the recommended quality.
+- Faster video frame upload to the GPU, zero-copy hardware decoding when memory allows, and frame upload on core 3 of the New 3DS.
+- Material 3 Expressive themes (M3 Dark is the default, M3 Light) with rounder shapes. OpenTube's four themes are still there.
+- Installs as its own title next to OpenTube and FourthTube. On first start it copies your OpenTube data (`/3ds/opentube/`) once to `/3ds/Glasstube/`.
+- The top screen uses the 800 px wide mode on every model except the original 2DS. This was already on in FourthTube.
 
-OpenTube is still in public beta. If something breaks, [open an issue](https://github.com/krsvc/OpenTube/issues) with your console model, app version and what happened.
-
-## Screenshots
-
-Home and offline downloads:
-
-<p>
-  <img src="docs/images/screenshot-home.png" alt="OpenTube home screen" width="320">
-  <img src="docs/images/screenshot-downloads.png" alt="Downloaded videos ready to watch offline" width="320">
-</p>
-
-Playback while browsing, and theme settings:
-
-<p>
-  <img src="docs/images/screenshot-playback.png" alt="Video playing on the upper screen while browsing downloads below" width="320">
-  <img src="docs/images/screenshot-settings.png" alt="OpenTube settings with the Coral theme selected" width="320">
-</p>
+If something breaks, [open an issue](https://github.com/anon-uk/Glasstube3DS/issues) with your console model, app version and what happened.
 
 ## Install
 
@@ -41,21 +26,21 @@ You'll need a 3DS or 2DS running [Luma3DS](https://github.com/LumaTeam/Luma3DS),
 
 Open **Remote Install > Scan QR Code** in FBI and scan this code to download and install the latest CIA:
 
-![Scan in FBI to install OpenTube](docs/images/install-qr.png)
+![Scan in FBI to install Glasstube](docs/images/install-qr.png)
 
 ### From your SD card
 
-1. Download `OpenTube.cia` from the [latest release](https://github.com/krsvc/OpenTube/releases/latest).
+1. Download `Glasstube.cia` from the [latest release](https://github.com/anon-uk/Glasstube3DS/releases/latest).
 2. Copy it to your SD card and install it with FBI.
-3. Launch OpenTube from the HOME Menu.
+3. Launch Glasstube from the HOME Menu.
 
-The release also includes `SHA256SUMS` if you want to verify your download, and `OpenTube.3dsx` for the Homebrew Launcher. The 3DSX version needs manual updates.
+The release also includes `SHA256SUMS` if you want to verify your download, and `Glasstube.3dsx` for the Homebrew Launcher. The 3DSX version needs manual updates.
 
 ## Before you start
 
 - **Old 3DS / 2DS:** start with 144p. In one test video, 144p played smoothly while 240p stuttered. Performance varies by video.
-- You'll still see the green FourthTube animation when the app launches. The launcher icon and banner are OpenTube's; the boot animation is unchanged.
-- New 3DS interface testing and an update between two public releases are still outstanding.
+- You'll still see the green FourthTube animation when the app launches; the boot animation is unchanged.
+- Glasstube 0.1.0 has not been tested on real hardware yet.
 - YouTube can change its internal APIs and break playback. This isn't an official YouTube or Nintendo app.
 
 ## Controls
@@ -85,41 +70,33 @@ Version 0.16.2 passed the focused data-folder, startup and comment-icon host tes
 
 Open **Settings > Update** to check for a newer release. The updater checks the CIA's checksum, title ID and version before asking you to install it. Updating between public releases hasn't been tested yet, so manual installation is the fallback.
 
-A build that already reports version 0.16.2 won't offer this same version as an update. To replace a development build with the published one, install the CIA manually.
-
 ### Saved data
 
-From version 0.16.2, OpenTube keeps settings, history, subscriptions, local likes, your login, downloads and update staging in `sd:/3ds/opentube/`. This is separate from FourthTube's data folder. Uninstalling the app doesn't remove it.
-
-Version 0.16.1 and older used `sd:/3ds/FourthTubeTest/`. The first start of 0.16.2 copies that folder to `sd:/3ds/opentube/` once (with a progress screen) and leaves the old folder exactly as it was. If 0.16.1 is reinstalled, it still finds its old data there. Changes you make in 0.16.2 aren't copied back to it. If the copy fails, OpenTube stops before loading app data; an unfinished copy may remain, but the old folder is untouched. See [Data folder move](Documentation/Data%20root%20migration.md).
+Glasstube keeps settings, history, subscriptions, local likes, your login, downloads and update staging in `sd:/3ds/Glasstube/`. On first start it copies an existing OpenTube folder (`sd:/3ds/opentube/`) there once, with a progress screen, and leaves the OpenTube folder unchanged. Uninstalling the app doesn't remove its data. See [Data folder move](Documentation/Data%20root%20migration.md) for how the copy works.
 
 The app keeps small diagnostic logs on the SD card and doesn't upload them. If you sign into YouTube, its login tokens are also stored on the SD card.
 
-### Earlier builds
-
-Title ID: `000400000BF74E00`. Installing this CIA replaces OpenTube / FourthTube Test builds with the same ID. It can sit alongside the original FourthTube app.
-
-Some internal labels still say "Beta 34.1 Test", and the About screen still links to FourthTube. The current release is 0.16.2. Some unsupported symbols and emoji appear as a `<?>` box.
+Title ID: `000400000BF7A300`. It sits alongside FourthTube (`000400000BF74D00`) and OpenTube (`000400000BF74E00`).
 
 </details>
 
 ## Build it yourself
 
-See the [build instructions](Documentation/Build%20Instructions.md). They cover building OpenTube and rebuilding FFmpeg from the included source, then relinking the app.
+With devkitARM installed, run `make` to build `Glasstube.3dsx` and `Glasstube.cia`. See the [build instructions](Documentation/Build%20Instructions.md). They cover building the app and rebuilding FFmpeg from the included source, then relinking the app.
 
 ## Credits
 
-OpenTube builds on [FourthTube](https://github.com/erievs/FourthTube), [ThirdTube](https://github.com/windows-server-2003/ThirdTube) and [Video player for 3DS](https://github.com/Core-2-Extreme/Video_player_for_3DS). Thanks to their authors and contributors for the work this fork is based on. See [ATTRIBUTION.md](ATTRIBUTION.md) for the full credits.
+Glasstube builds on [OpenTube](https://github.com/krsvc/OpenTube) by krsvc, [FourthTube](https://github.com/erievs/FourthTube), [ThirdTube](https://github.com/windows-server-2003/ThirdTube) and [Video player for 3DS](https://github.com/Core-2-Extreme/Video_player_for_3DS). Thanks to their authors and contributors for the work this fork is based on. See [ATTRIBUTION.md](ATTRIBUTION.md) for the full credits.
 
-OpenTube is independent of those projects and isn't endorsed by YouTube, Google or Nintendo.
+Glasstube is independent of those projects and isn't endorsed by YouTube, Google or Nintendo.
 
 ## License
 
-You can use, modify and share OpenTube under the GNU General Public License, version 3 or any later version. See [LICENSE](LICENSE) for the full terms. This beta comes with no warranty.
+You can use, modify and share Glasstube under the GNU General Public License, version 3 or any later version. See [LICENSE](LICENSE) for the full terms. This beta comes with no warranty.
 
 ## Third-party licenses
 
-- [FFmpeg](library/FFmpeg/FFmpeg): LGPL 2.1 or later. The modified source is included here, along with [instructions to rebuild it and relink OpenTube](Documentation/Build%20Instructions.md).
+- [FFmpeg](library/FFmpeg/FFmpeg): LGPL 2.1 or later. The modified source is included here, along with [instructions to rebuild it and relink the app](Documentation/Build%20Instructions.md).
 - [RapidJSON](library/rapidjson/license.txt): MIT.
 - [libctru](licenses/libctru-2.7.0-README.md), [citro2d](licenses/citro2d-1.7.0-LICENSE) and [citro3d](licenses/citro3d-1.7.1-LICENSE): zlib license.
 - [libcurl](licenses/curl-7.82.0-COPYING): curl license.

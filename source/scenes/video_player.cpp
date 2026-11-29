@@ -3970,18 +3970,11 @@ debug_info_view =
 					    }
 					    fps_hooks::conv_sync_end(pts, cur_sound_pos);
 					    vid_current_pos = pts;
-					    // Glasstube: a frame already well behind the audio is not uploaded when a newer one is
-					    // waiting, so the texture copy never holds the decoder back (at most 4 in a row, so the
-					    // picture still moves when the decoder itself is the bottleneck)
-					    static int late_skips_in_row = 0;
-					    bool late_skip = cur_sound_pos >= 0 && pts < cur_sound_pos - 0.05 &&
-					                     network_decoder.get_raw_buffer_num() > 0 && late_skips_in_row < 4;
-					    late_skips_in_row = late_skip ? late_skips_in_row + 1 : 0;
 
 					    osTickCounterUpdate(&counter0);
 					    osTickCounterUpdate(&counter1);
 
-					    if (!video_skip_drawing && !late_skip) {
+					    if (!video_skip_drawing) {
 						    vid_tex_width[texture_index_head] = vid_width_org;
 						    vid_tex_height[texture_index_head] = vid_height_org;
 						    // Glasstube: tile copy of the visible region; 720p frames use a second texture for
