@@ -27,7 +27,7 @@ bool badge_shown = false;
 const Version CURRENT = {OPENTUBE_VERSION_MAJOR, OPENTUBE_VERSION_MINOR, OPENTUBE_VERSION_MICRO};
 const char *const TRUST_BUNDLE = "romfs:/cert/update_roots.pem";
 const std::string STAGE_DIR = DEF_MAIN_DIR + "update"; // app data root: an app-owned folder, fixed names only
-const char *const STAGE_FILE = "OpenTube.cia.part";
+const char *const STAGE_FILE = "Glasstube.cia.part";
 
 struct AmInstaller : Installer {
 	Handle h = 0;
@@ -127,8 +127,8 @@ struct AppWorker : WorkerHost {
 		if (!transport) {
 			std::string pem;
 			if (load_ca_bundle(TRUST_BUNDLE, &pem, &trust_error)) { // no bundle: no connection at all
-				transport = new CurlTransport(pem, "OpenTube/" + version_string(CURRENT) +
-				                                       " (Nintendo 3DS; +https://github.com/krsvc/OpenTube)");
+				transport = new CurlTransport(pem, "Glasstube/" + version_string(CURRENT) +
+				                                       " (Nintendo 3DS; +https://github.com/anon-uk/Glasstube3DS)");
 			}
 		}
 		return transport != NULL;
@@ -170,7 +170,7 @@ struct AppWorker : WorkerHost {
 };
 
 void worker_entry(void *) {
-	logger.info("updater", "worker started (OpenTube " + version_string(CURRENT) + ")");
+	logger.info("updater", "worker started (Glasstube " + version_string(CURRENT) + ")");
 	{
 		AppWorker w;
 		worker_loop(w);

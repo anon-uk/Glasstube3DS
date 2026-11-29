@@ -67,10 +67,10 @@ bool contract_installable(const Version &v) {
 uint16_t cia_title_version(const Version &v) { return (uint16_t)(v.minor << 10 | v.micro); }
 
 // ---- repository / assets ------------------------------------------------------------------------------------------
-const char *const OWNER_REPO = "krsvc/OpenTube";
-const char *const LATEST_URL = "https://api.github.com/repos/krsvc/OpenTube/releases/latest";
-const char *const ASSET_CIA = "OpenTube.cia";
-const char *const ASSET_3DSX = "OpenTube.3dsx";
+const char *const OWNER_REPO = "anon-uk/Glasstube3DS";
+const char *const LATEST_URL = "https://api.github.com/repos/anon-uk/Glasstube3DS/releases/latest";
+const char *const ASSET_CIA = "Glasstube.cia";
+const char *const ASSET_3DSX = "Glasstube.3dsx";
 const char *const ASSET_SUMS = "SHA256SUMS";
 std::string expected_asset_url(const std::string &tag, const std::string &name) {
 	return std::string("https://github.com/") + OWNER_REPO + "/releases/download/" + tag + "/" + name;
@@ -142,7 +142,7 @@ bool parse_release(const std::string &json, Release *out, std::string *why) {
 	}
 	r.id = doc["id"].GetInt64();
 	if (!str(doc, "tag_name", &r.tag) || !parse_tag(r.tag, &r.version)) {
-		return fail("tag is not an OpenTube version (vX.Y.Z)");
+		return fail("tag is not an Glasstube version (vX.Y.Z)");
 	}
 	std::string text;
 	if (doc.HasMember("name") && doc["name"].IsString()) {
@@ -197,7 +197,7 @@ bool parse_release(const std::string &json, Release *out, std::string *why) {
 		slot->sha256 = digest;
 	}
 	if (!r.cia.present) {
-		return fail("the release has no OpenTube.cia");
+		return fail("the release has no Glasstube.cia");
 	}
 	if (!r.sums.present) {
 		return fail("the release has no SHA256SUMS");
@@ -468,7 +468,7 @@ bool check_cia(const uint8_t *head, size_t head_len, uint64_t file_size, uint16_
 		return fail("CIA content is not an NCCH program");
 	}
 	if (le64(ncch + 0x108) != TITLE_ID || le64(ncch + 0x118) != TITLE_ID) {
-		return fail("program id is not OpenTube's");
+		return fail("program id is not Glasstube's");
 	}
 	return true;
 }
@@ -531,7 +531,7 @@ CheckResult check_latest(Transport &t, const Version &current, const std::functi
 	}
 	if (r.status == 404) {
 		res.outcome = CheckOutcome::NO_RELEASE;
-		res.message = "No OpenTube release has been published yet.";
+		res.message = "No Glasstube release has been published yet.";
 		return res;
 	}
 	if (r.status == 403 || r.status == 429) {
@@ -546,22 +546,22 @@ CheckResult check_latest(Transport &t, const Version &current, const std::functi
 	}
 	std::string why;
 	if (!parse_release(body, &res.release, &why)) {
-		res.message = "The latest release is not a valid OpenTube release: " + why + ".";
+		res.message = "The latest release is not a valid Glasstube release: " + why + ".";
 		return res;
 	}
 	if (compare(res.release.version, current) <= 0) {
 		res.outcome = CheckOutcome::UP_TO_DATE;
-		res.message = "OpenTube " + version_string(current) + " is up to date.";
+		res.message = "Glasstube " + version_string(current) + " is up to date.";
 		return res;
 	}
 	if (!contract_installable(res.release.version)) {
 		res.outcome = CheckOutcome::NOT_INSTALLABLE;
-		res.message = "OpenTube " + version_string(res.release.version) + " is available. It must be installed "
-		              "manually (github.com/krsvc/OpenTube/releases).";
+		res.message = "Glasstube " + version_string(res.release.version) + " is available. It must be installed "
+		              "manually (github.com/anon-uk/Glasstube3DS/releases).";
 		return res;
 	}
 	res.outcome = CheckOutcome::AVAILABLE;
-	res.message = "OpenTube " + version_string(res.release.version) + " is available.";
+	res.message = "Glasstube " + version_string(res.release.version) + " is available.";
 	return res;
 }
 
@@ -688,12 +688,12 @@ Staged download_and_verify(Transport &t, StageFs &fs, const Release &confirmed, 
 		            true);
 	}
 	if (!check_cia(head.data(), head.size(), size, cia_title_version(confirmed.version), &why)) {
-		return fail("The package is not a valid OpenTube update: " + why + ".", true);
+		return fail("The package is not a valid Glasstube update: " + why + ".", true);
 	}
 	st.ok = true;
 	st.sha256 = expected;
 	st.size = size;
-	st.message = "OpenTube " + version_string(confirmed.version) + " is downloaded and verified.";
+	st.message = "Glasstube " + version_string(confirmed.version) + " is downloaded and verified.";
 	return st;
 }
 
@@ -795,19 +795,19 @@ InstallResult install_staged(StageFs &fs, Installer &inst, Environment &env, con
 		std::string abort_err;
 		res.aborted_ok = inst.abort(&abort_err);
 		res.message = "Installation stopped: " + cause + ". " +
-		              (res.aborted_ok ? "The installed OpenTube was left as it was."
+		              (res.aborted_ok ? "The installed Glasstube was left as it was."
 		                              : "The system installer did not confirm the abort (" + abort_err +
-		                                    "); if OpenTube misbehaves, reinstall it from a CIA file.");
+		                                    "); if Glasstube misbehaves, reinstall it from a CIA file.");
 		return res;
 	}
 	if (!inst.finish(&err)) {
 		res.message = "The system did not accept the package: " + err +
-		              ". If OpenTube misbehaves after a restart, reinstall it from a CIA file.";
+		              ". If Glasstube misbehaves after a restart, reinstall it from a CIA file.";
 		return res;
 	}
 	fs.discard();
 	res.ok = true;
-	res.message = "OpenTube " + version_string(staged.release.version) + " is installed. Close OpenTube and start it "
+	res.message = "Glasstube " + version_string(staged.release.version) + " is installed. Close Glasstube and start it "
 	              "again from the HOME Menu to use it.";
 	return res;
 }
@@ -853,7 +853,7 @@ bool Model::request_download(const Release &shown, std::string *msg) {
 	job = Job::DOWNLOAD;
 	cancel_requested = false;
 	done = 0, total = release.cia.size;
-	message = "Downloading OpenTube " + version_string(release.version) + "...";
+	message = "Downloading Glasstube " + version_string(release.version) + "...";
 	return true;
 }
 bool Model::request_install(const std::string &shown_sha256, std::string *msg) {
@@ -868,7 +868,7 @@ bool Model::request_install(const std::string &shown_sha256, std::string *msg) {
 	state = State::INSTALLING;
 	job = Job::INSTALL;
 	done = 0, total = staged.size;
-	message = "Installing OpenTube " + version_string(staged.release.version) + ". Do not turn off the console.";
+	message = "Installing Glasstube " + version_string(staged.release.version) + ". Do not turn off the console.";
 	return true;
 }
 bool Model::request_cancel(std::string *msg) {
@@ -1077,7 +1077,7 @@ struct PosixStage : StageFs {
 		int fd = open(path.c_str(), flags, 0666);
 		if (fd < 0) {
 			*err = errno == EEXIST ? "a file named " + path.substr(path.rfind('/') + 1) +
-			                             " is already in the update folder. OpenTube never overwrites or removes a file it "
+			                             " is already in the update folder. Glasstube never overwrites or removes a file it "
 			                             "did not create in this session: remove it with a file manager, then try again"
 			                       : errstr("cannot create the staging file");
 			return false;

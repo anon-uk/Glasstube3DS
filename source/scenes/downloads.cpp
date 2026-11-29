@@ -158,7 +158,7 @@ static RowStatus row_status(const downloads::ItemView &item) {
 		break;
 	}
 	if (item_foreign(item)) {
-		r.detail = "folder not managed by OpenTube";
+		r.detail = "folder not managed by Glasstube";
 	}
 	return r;
 }
@@ -216,7 +216,7 @@ static shell::Preview item_preview(const downloads::ItemView &item) {
 		break;
 	}
 	if (item_foreign(item)) {
-		p.meta_lines = {"This folder is not managed by OpenTube:", "it is never written or deleted."};
+		p.meta_lines = {"This folder is not managed by Glasstube:", "it is never written or deleted."};
 	}
 	if (item.thumb) { // r14: the saved image, read from the SD card (never the network)
 		p.thumbnail_url = Downloads_thumbnail_key(item.id, true);

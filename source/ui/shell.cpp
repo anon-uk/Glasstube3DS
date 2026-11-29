@@ -78,7 +78,7 @@ std::string screen_title() {
 	case SceneType::ABOUT:
 		return tr("ABOUT", "About");
 	default:
-		return "OpenTube";
+		return "Glasstube";
 	}
 }
 
@@ -812,7 +812,7 @@ static void draw_hero() {
 static void draw_idle() {
 	const ThemeTokens &t = theme_cur();
 	const float h = 30, w = h * 16 / 11;
-	std::string word = "OpenTube";
+	std::string word = "Glasstube";
 	float tw = text_w(word, 1.0f), total = w + 10 + tw, x = (400 - total) / 2;
 	logo_tile(x, 80, h);
 	text(word, x + w + 10, text_y(80, h, 1.0f), 1.0f, t.tx);

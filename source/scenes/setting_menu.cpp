@@ -109,7 +109,7 @@ static std::string mb(uint64_t bytes) {
 }
 static std::string update_action_label(const UpdaterView &v) {
 	using updater::State;
-	std::string next = "OpenTube " + updater::version_string(v.release.version);
+	std::string next = "Glasstube " + updater::version_string(v.release.version);
 	switch (v.state) {
 	case State::AVAILABLE:
 		return v.is_3dsx ? shell::tr("UPDATE_CHECK_AGAIN", "Check again") : shell::tr("UPDATE_DOWNLOAD", "Download") + " " + next;
@@ -144,7 +144,7 @@ static void confirm(const std::string &text, const std::string &ok_label, std::f
 static void update_action() {
 	using updater::State;
 	UpdaterView v = Updater_snapshot(); // the confirmation binds exactly what is shown now
-	std::string msg, next = "OpenTube " + updater::version_string(v.release.version);
+	std::string msg, next = "Glasstube " + updater::version_string(v.release.version);
 	switch (v.state) {
 	case State::AVAILABLE:
 	case State::DOWNLOAD_FAILED:
@@ -152,7 +152,7 @@ static void update_action() {
 			if (!Updater_check(&msg)) shell::toast(msg);
 			break;
 		}
-		confirm("Download " + next + " (" + mb(v.release.cia.size) + ") from github.com/krsvc/OpenTube? It is checked "
+		confirm("Download " + next + " (" + mb(v.release.cia.size) + ") from github.com/anon-uk/Glasstube3DS? It is checked "
 		        "against SHA256SUMS. Nothing is installed until you confirm again.",
 		        shell::tr("UPDATE_DOWNLOAD", "Download"), [v] () {
 			std::string m;
@@ -195,8 +195,8 @@ struct UpdatePanelView : public FixedSizeView {
 		const ThemeTokens &t = theme_cur();
 		UpdaterView v = Updater_snapshot();
 		float x = x0 + 10, y = y0 + 6, w = 300;
-		modern::text("OpenTube " + Updater_current_version(), x, y, modern::T_TITLE, t.tx);
-		modern::text(shell::tr("UPDATE_SOURCE", "Stable releases from github.com/krsvc/OpenTube"), x, y + 18,
+		modern::text("Glasstube " + Updater_current_version(), x, y, modern::T_TITLE, t.tx);
+		modern::text(shell::tr("UPDATE_SOURCE", "Stable releases from github.com/anon-uk/Glasstube3DS"), x, y + 18,
 		             modern::T_META, t.tx2);
 		y += 36;
 		for (auto &line : modern::wrap(v.message.empty() ? shell::tr("UPDATE_IDLE", "Not checked yet in this session.") : v.message,
@@ -215,7 +215,7 @@ struct UpdatePanelView : public FixedSizeView {
 		bool has_release = !v.release.tag.empty() && v.state != State::UP_TO_DATE && v.state != State::NO_RELEASE &&
 		                   v.state != State::CHECK_FAILED && v.state != State::CHECKING;
 		if (has_release) {
-			modern::text(modern::ellipsize("OpenTube " + updater::version_string(v.release.version) +
+			modern::text(modern::ellipsize("Glasstube " + updater::version_string(v.release.version) +
 			                                   (v.release.title.empty() ? "" : " \xC2\xB7 " + v.release.title),
 			                               w, modern::T_ROW),
 			             x, y + 2, modern::T_ROW, t.tx);
@@ -232,7 +232,7 @@ struct UpdatePanelView : public FixedSizeView {
 				}
 			}
 			if (v.is_3dsx) {
-				for (auto &line : modern::wrap("This copy runs as .3dsx: download OpenTube.3dsx from the release page and "
+				for (auto &line : modern::wrap("This copy runs as .3dsx: download Glasstube.3dsx from the release page and "
 				                               "replace the file yourself. The app does not overwrite itself.",
 				                               w, modern::T_META, 3)) {
 					modern::text(line, x, y, modern::T_META, t.acc_tx);
@@ -635,7 +635,7 @@ void Sem_init(void) {
 						}),
 					(new EmptyView(0, 0, 320, 10))
 				}),
-			// Tab #4 : Update (OpenTube r15: krsvc/OpenTube stable releases, two confirmations, see update_app.hpp)
+			// Tab #4 : Update (OpenTube r15: anon-uk/Glasstube3DS stable releases, two confirmations, see update_app.hpp)
 			(new ScrollView(0, 0, 320, 0))
 				->set_views({
 					new UpdatePanelView(0, 0, 320, UpdatePanelView::HEIGHT),

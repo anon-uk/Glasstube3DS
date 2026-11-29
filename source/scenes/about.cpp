@@ -21,7 +21,7 @@ const std::vector<std::string> story_lines = {
 };
 // OpenTube r13: the display name changed; the app, its code and its credits are FourthTube's (and ThirdTube's)
 const std::vector<std::string> provenance_lines = {
-    "OpenTube is the FourthTube app with a new layout",
+    "Glasstube is the FourthTube app with a new layout",
     "and color themes. FourthTube continues ThirdTube.",
     "FourthTube: github.com/erievs/FourthTube",
     "ThirdTube: github.com/windows-server-2003/ThirdTube",
@@ -89,7 +89,7 @@ void About_init(void) {
 	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
 	                    (new RuleView(0, 0, 320, SMALL_MARGIN * 2)),
 	                    (new CustomView(0, 0, 320, 30))->set_draw([](const CustomView &view) { // wordmark
-		                    std::string word = "OpenTube";
+		                    std::string word = "Glasstube";
 		                    float h = 18, w = h * 16 / 11, tw = modern::text_w(word, MIDDLE_FONT_SIZE);
 		                    float x = (320 - (w + 8 + tw)) / 2;
 		                    modern::logo_tile(x, view.y0 + 6, h);
@@ -116,7 +116,7 @@ void About_init(void) {
 
 	                    // Provenance (rebrand) section
 	                    (new TextView(0, 0, 320, MIDDLE_FONT_INTERVAL))
-	                        ->set_text("OpenTube, FourthTube, ThirdTube")
+	                        ->set_text("Glasstube, FourthTube, ThirdTube")
 	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
 	                    (new RuleView(0, 0, 320, SMALL_MARGIN * 2)),
 	                    (new TextView(SMALL_MARGIN, 0, 320, DEFAULT_FONT_INTERVAL * provenance_lines.size()))

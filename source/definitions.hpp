@@ -5,9 +5,11 @@
 // OpenTube (`make diag`, the release build): its own data directory, separate from the original app's. v0.16.2 moved
 // it from /3ds/FourthTubeTest/, which is only read once by the start-up copy (data_io/data_root.hpp) and never changed;
 // /3ds/opentube.partial/ holds that copy until it is complete.
-#define DEF_MAIN_DIR (std::string) "/3ds/opentube/"
-#define DEF_PREDECESSOR_MAIN_DIR (std::string) "/3ds/FourthTubeTest/"
-#define DEF_DATA_ROOT_STAGE_DIR (std::string) "/3ds/opentube.partial/"
+// Glasstube: data lives in /3ds/Glasstube/. On first start an existing OpenTube folder (/3ds/opentube/) is copied
+// once (read only, never changed) so sign-in, history, likes and downloads carry over.
+#define DEF_MAIN_DIR (std::string) "/3ds/Glasstube/"
+#define DEF_PREDECESSOR_MAIN_DIR (std::string) "/3ds/opentube/"
+#define DEF_DATA_ROOT_STAGE_DIR (std::string) "/3ds/Glasstube.partial/"
 #else
 #define DEF_MAIN_DIR (std::string) "/3ds/FourthTube/"
 #endif
@@ -19,7 +21,7 @@
 #define DEF_SWKBD_MAX_DIC_WORDS 128
 #define DEF_CHECK_INTERNET_URL (std::string) "https://connectivitycheck.gstatic.com/generate_204"
 #ifdef DEF_DIAG_BUILD
-#define DEF_CURRENT_APP_VER (std::string) "Beta 34.1 Test"
+#define DEF_CURRENT_APP_VER (std::string) "Glasstube 0.1.0"
 #else
 #define DEF_CURRENT_APP_VER (std::string) "Beta 34.1"
 #endif
@@ -28,10 +30,11 @@
 // version is MINOR << 10 | MICRO). Set by the Makefile; never compared with DEF_CURRENT_APP_VER (display only).
 #ifndef OPENTUBE_VERSION_MAJOR
 #define OPENTUBE_VERSION_MAJOR 0
-#define OPENTUBE_VERSION_MINOR 16
-#define OPENTUBE_VERSION_MICRO 2
+#define OPENTUBE_VERSION_MINOR 1
+#define OPENTUBE_VERSION_MICRO 0
 #endif
-#define GITHUB_URL std::string("https://github.com/erievs/FourthTube")
+#define GITHUB_URL std::string("https://github.com/anon-uk/Glasstube3DS")
+#define UPSTREAM_URL std::string("https://github.com/erievs/FourthTube")
 
 // video player
 #define DEF_SAPP0_NAME (std::string) "Video\nplayer"

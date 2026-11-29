@@ -5,14 +5,14 @@
 // Settings UI) is update_app.cpp.
 //
 // Release contract (docs: OPENTUBE_R15_DELIVERY.md "Release publishing contract"):
-//   - source: https://api.github.com/repos/krsvc/OpenTube/releases/latest only (GitHub never returns drafts or
+//   - source: https://api.github.com/repos/anon-uk/Glasstube3DS/releases/latest only (GitHub never returns drafts or
 //     prereleases there; draft / prerelease true is rejected anyway)
 //   - tag: exactly v0.MINOR.MICRO (no leading zeros, MINOR 0..63, MICRO 0..15); the CIA's TMD and ticket title version
 //     must be MINOR << 10 | MICRO (the packaging tool's major field carries MINOR; its minor field is not usable)
 //   - assets named exactly OpenTube.cia, OpenTube.3dsx (optional), SHA256SUMS; browser_download_url must be
-//     https://github.com/krsvc/OpenTube/releases/download/<tag>/<name>; state "uploaded"; bounded sizes
+//     https://github.com/anon-uk/Glasstube3DS/releases/download/<tag>/<name>; state "uploaded"; bounded sizes
 //   - SHA256SUMS: "<64 lowercase hex>  <name>" (or " *<name>") lines, OpenTube.cia mandatory
-//   - the CIA: title id 000400000BF74E00 in ticket, TMD and NCCH, sizes consistent, == the API size, SHA-256 == SUMS
+//   - the CIA: title id 000400000BF7A300 in ticket, TMD and NCCH, sizes consistent, == the API size, SHA-256 == SUMS
 //     (and == the API "digest" when GitHub gives one)
 #include <cstdint>
 #include <functional>
@@ -33,12 +33,12 @@ bool contract_installable(const Version &v);            // major 0 (the CIA titl
 uint16_t cia_title_version(const Version &v);           // minor << 10 | micro
 
 // ---- repository / assets ------------------------------------------------------------------------------------------
-extern const char *const OWNER_REPO;   // "krsvc/OpenTube"
-extern const char *const LATEST_URL;   // https://api.github.com/repos/krsvc/OpenTube/releases/latest
-extern const char *const ASSET_CIA;    // "OpenTube.cia"
-extern const char *const ASSET_3DSX;   // "OpenTube.3dsx"
+extern const char *const OWNER_REPO;   // "anon-uk/Glasstube3DS"
+extern const char *const LATEST_URL;   // https://api.github.com/repos/anon-uk/Glasstube3DS/releases/latest
+extern const char *const ASSET_CIA;    // "Glasstube.cia"
+extern const char *const ASSET_3DSX;   // "Glasstube.3dsx"
 extern const char *const ASSET_SUMS;   // "SHA256SUMS"
-constexpr uint64_t TITLE_ID = 0x000400000BF74E00ULL;
+constexpr uint64_t TITLE_ID = 0x000400000BF7A300ULL;
 constexpr uint64_t MAX_METADATA_BYTES = 256 * 1024;
 constexpr uint64_t MAX_SUMS_BYTES = 4096;
 constexpr uint64_t MAX_PACKAGE_BYTES = 32ULL * 1024 * 1024;

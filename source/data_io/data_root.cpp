@@ -18,7 +18,7 @@
 
 namespace data_root {
 
-const char *const MARKER_NAME = "opentube_data_root.txt";
+const char *const MARKER_NAME = "glasstube_data_root.txt";
 const char *const SKIPPED_TOP_DIR = "update";
 
 namespace {
@@ -798,14 +798,14 @@ std::string user_message(const Outcome &o, const Layout &layout) {
 	// never advise deleting: the folder name alone does not prove whose bytes are in it
 	std::string move_stage = "On a computer, rename " + stage +
 	                         "\n(e.g. to opentube.partial.old), keeping its contents."
-	                         "\nThen start OpenTube again.";
+	                         "\nThen start Glasstube again.";
 	auto mb = [](uint64_t b) { return std::to_string((b + 1024 * 1024 - 1) / (1024 * 1024)); };
-	std::string head = "OpenTube can't start: data folder problem.\n\n", body;
+	std::string head = "Glasstube can't start: data folder problem.\n\n", body;
 	switch (o.block) {
 	case Block::NEW_ROOT_FOREIGN:
-		body = root + " already exists, but OpenTube\ndid not create it (no valid " + MARKER_NAME +
-		       ").\nOpenTube won't use, change or delete it.\n\nRename or move that folder on a computer,\nthen start "
-		       "OpenTube again.\n" +
+		body = root + " already exists, but Glasstube\ndid not create it (no valid " + MARKER_NAME +
+		       ").\nGlasstube won't use, change or delete it.\n\nRename or move that folder on a computer,\nthen start "
+		       "Glasstube again.\n" +
 		       unchanged;
 		break;
 	case Block::NEW_ROOT_UNREADABLE:
@@ -815,18 +815,18 @@ std::string user_message(const Outcome &o, const Layout &layout) {
 		break;
 	case Block::PARTIAL_LEFTOVER:
 		body = "A folder " + stage +
-		       " exists\n(an interrupted copy, or something else).\nOpenTube won't use, "
+		       " exists\n(an interrupted copy, or something else).\nGlasstube won't use, "
 		       "change or delete it.\n\n" +
 		       move_stage + "\n" + unchanged;
 		break;
 	case Block::SOURCE_UNREADABLE:
-		body = "Your old OpenTube data in " + old_dir +
+		body = "Your old Glasstube data in " + old_dir +
 		       "\ncould not be read, so it was not copied.\nNothing was "
 		       "changed.\n\nCheck the SD card on a computer, then try again.";
 		break;
 	case Block::SOURCE_UNSUPPORTED:
 		body = old_dir +
-		       " contains something OpenTube\ncan't copy safely (a link, special file, bad name,\nor a too "
+		       " contains something Glasstube\ncan't copy safely (a link, special file, bad name,\nor a too "
 		       "deep / long path):\n" +
 		       printable(o.detail, 52) +
 		       "\nNothing was changed. Move that item out of the\n"
@@ -834,7 +834,7 @@ std::string user_message(const Outcome &o, const Layout &layout) {
 		break;
 	case Block::SPACE_UNKNOWN:
 		body =
-		    "OpenTube couldn't check the free space on the\nSD card, so it didn't copy your data.\nNothing was changed."
+		    "Glasstube couldn't check the free space on the\nSD card, so it didn't copy your data.\nNothing was changed."
 		    "\n\nCheck the SD card on a computer, then try again.\n" +
 		    unchanged;
 		break;
@@ -850,11 +850,11 @@ std::string user_message(const Outcome &o, const Layout &layout) {
 	case Block::PUBLISH_FAILED:
 		body = "Setting up " + root + " failed:\n" + printable(o.detail, 52) + "\n" + unchanged +
 		       "\n\nCheck the SD card and its free space.\n" +
-		       (o.stage_written ? move_stage : std::string("Then start OpenTube again."));
+		       (o.stage_written ? move_stage : std::string("Then start Glasstube again."));
 		break;
 	case Block::CANCELLED:
-		body = "The copy was stopped because OpenTube was closed.\n" + unchanged + "\n\n" +
-		       (o.stage_written ? move_stage : std::string("Start OpenTube again to copy your data."));
+		body = "The copy was stopped because Glasstube was closed.\n" + unchanged + "\n\n" +
+		       (o.stage_written ? move_stage : std::string("Start Glasstube again to copy your data."));
 		break;
 	case Block::NONE:
 		body = "Unknown problem.\n" + unchanged;

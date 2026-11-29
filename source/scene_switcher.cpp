@@ -74,14 +74,14 @@ static bool Menu_data_root_gate(void) {
 		}
 		drawn = true, last_draw = now;
 		std::string top = p.phase == data_root::Progress::SCANNING
-		                      ? "Checking your OpenTube data in sd:" + DEF_PREDECESSOR_MAIN_DIR + "\n\n" +
+		                      ? "Checking your Glasstube data in sd:" + DEF_PREDECESSOR_MAIN_DIR + "\n\n" +
 		                            std::to_string(p.done_files) + " files so far"
-		                      : "Copying your OpenTube data to sd:" + DEF_MAIN_DIR + "\n\n" + mb(p.done_bytes) + " / " +
+		                      : "Copying your Glasstube data to sd:" + DEF_MAIN_DIR + "\n\n" + mb(p.done_bytes) + " / " +
 		                            mb(p.total_bytes) + " MB, " + std::to_string(p.done_files) + " / " +
 		                            std::to_string(p.total_files) + " files";
 		Menu_data_root_draw(top + "\n\nThis happens once. Your old folder stays as it is.\nDon't turn off the "
 		                          "console or remove the SD card.",
-		                    "OpenTube is preparing its data folder.");
+		                    "Glasstube is preparing its data folder.");
 		return true;
 	};
 	data_root::Outcome o = data_root::prepare(data_root::posix_root_fs(), layout, progress);
@@ -101,7 +101,7 @@ static bool Menu_data_root_gate(void) {
 		if (hidKeysDown() & (KEY_A | KEY_B | KEY_START)) {
 			break;
 		}
-		Menu_data_root_draw(message, "Press A to close OpenTube.");
+		Menu_data_root_draw(message, "Press A to close Glasstube.");
 	}
 	return false;
 }

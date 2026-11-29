@@ -1782,7 +1782,7 @@ debug_info_view =
 	    if (!activity_gate().begin_playback_start()) {
 		    small_resource_lock.unlock();
 		    Util_err_set_error_message("Playback unavailable",
-		                               "An OpenTube update is being installed. Playback is available again when it "
+		                               "An Glasstube update is being installed. Playback is available again when it "
 		                               "has finished.",
 		                               DEF_SAPP0_MAIN_STR);
 		    Util_err_set_error_show_flag(true);
@@ -1924,7 +1924,7 @@ debug_info_view =
 		    // r15b: admitted atomically with the request flag (util/activity_gate.hpp)
 		    if (!activity_gate().admit_playback([]() { vid_change_video_request = true; })) {
 			    Util_err_set_error_message("Playback unavailable",
-			                               "An OpenTube update is being installed. Playback is available again when "
+			                               "An Glasstube update is being installed. Playback is available again when "
 			                               "it has finished.",
 			                               DEF_SAPP0_MAIN_STR);
 			    Util_err_set_error_show_flag(true);
