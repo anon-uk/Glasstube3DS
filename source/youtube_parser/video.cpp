@@ -98,15 +98,10 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 	}
 	// video
 	{
-		// Glasstube: 136 = 720p30 H.264 (New 3DS hardware decoder only, see video_player.cpp)
-		std::map<int, int> itag_to_resolution = {{160, 144}, {133, 240}, {134, 360}, {135, 480}, {136, 720}};
+		std::map<int, int> itag_to_resolution = {{160, 144}, {133, 240}, {134, 360}, {135, 480}};
 
 		for (auto i : video_formats) {
 			int cur_itag = i["itag"].int_value();
-			// 60 fps variants (298 = 720p60 ...) are beyond the hardware decoder; keep the 30 fps stream of each height
-			if (i["fps"].int_value() > 30) {
-				continue;
-			}
 			std::string url = i["url"].string_value();
 			int height = i["height"].int_value(); // Video resolution height
 

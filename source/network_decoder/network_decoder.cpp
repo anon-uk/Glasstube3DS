@@ -612,14 +612,9 @@ Result_with_string NetworkDecoder::init_output_buffer(bool is_mvd) {
 	}
 	const size_t MAX_RAW_BUFFER_SIZE = var_is_new3ds ? NEW_MAX_RAW_BUFFER_SIZE : OLD_MAX_RAW_BUFFER_SIZE;
 	if (is_mvd) {
-		// Glasstube: keep at least MVD_MIN_FRAMES decoded frames queued at 720p (1.8 MB each) so short hardware
-		// decoder stalls do not show; if the heap cannot hold them all, play with what fits (>= 3) instead of failing
+		// Glasstube: if memory cannot hold every frame, play with what fits (>= 3) instead of failing
 		const size_t frame_bytes = (size_t)width * height * 2;
-		size_t budget = MAX_RAW_BUFFER_SIZE;
-		if (var_is_new3ds && frame_bytes * MVD_MIN_FRAMES > budget) {
-			budget = std::min<size_t>(frame_bytes * MVD_MIN_FRAMES, NEW_MAX_RAW_BUFFER_SIZE_HD);
-		}
-		int buffer_size = budget / frame_bytes;
+		int buffer_size = MAX_RAW_BUFFER_SIZE / frame_bytes;
 		if (buffer_size <= 10) {
 			logger.warning("decoder", "mvd buffer size too low:" + std::to_string(buffer_size));
 		}
@@ -627,7 +622,7 @@ Result_with_string NetworkDecoder::init_output_buffer(bool is_mvd) {
 		std::vector<u8 *> init;
 		init.reserve(buffer_size);
 		// Glasstube zero-copy path: queue frames in linear memory so the hardware decoder renders straight into them
-		// (no 1.8 MB copy per 720p frame on the decode thread). Leaves MVD_LINEAR_RESERVE free for textures and
+		// (no full-frame copy on the decode thread). Leaves MVD_LINEAR_RESERVE free for textures and
 		// audio; with fewer than 3 frames possible it falls back to heap frames plus one linear staging frame.
 		mvd_frames_linear = false;
 		for (int n = 0; n < buffer_size; n++) {

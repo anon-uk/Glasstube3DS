@@ -90,19 +90,83 @@ int vid_width = 0;
 int vid_width_org = 0;
 int vid_height = 0;
 int vid_height_org = 0;
-int vid_tex_width[2] = {0, 0};
-int vid_tex_height[2] = {0, 0};
-int texture_index_head = 0; // write the texture alternately to avoid scattering
 std::string cur_displaying_url = "";
 std::string cur_playing_url = "";
 std::string vid_video_format = "n/a";
 std::string vid_audio_format = "n/a";
-Image_data vid_image[2];
-// Glasstube: columns 1024..1279 of a 720p frame (textures are at most 1024 wide); New 3DS only
-Image_data vid_image_right[2];
-bool vid_image_right_ready = false;
 constexpr int VID_TEX_SIZE = 1024;
-constexpr int VID_RIGHT_TEX_WIDTH = 256;
+// Glasstube frame presenter. The convert thread uploads decoded frames up to ~45 ms ahead into free texture slots
+// and queues them; at every display frame the main thread shows the queued frame whose time has come on the audio
+// clock (at most one new frame per vsync, so no frame is skipped). This replaces "upload when due, show at whatever
+// vsync comes next", which made 30 fps video alternate between 1 and 3 vsyncs per frame (judder), and the 2-texture
+// flip that could overwrite a texture the GPU was still reading when frames arrived back to back.
+// A slot is free when it is neither shown nor queued. The main thread changes `shown` only inside a frame, after
+// C3D_FrameBegin(C3D_FRAME_SYNCDRAW) waited for the GPU to finish the previous frame, so a freed slot is no longer
+// read by the GPU when the convert thread overwrites it.
+namespace present {
+constexpr int SLOTS = 3;
+constexpr double SHOW_LEAD = 0.008;    // a frame drawn now appears at the next vsync (about half a refresh later)
+constexpr double UPLOAD_AHEAD = 0.045; // how far ahead of the audio clock the convert thread uploads
+Image_data image[SLOTS];
+struct Slot {
+	double pts = 0;
+	int width = 0, height = 0;
+};
+Slot slot[SLOTS];
+LightLock lock;
+int shown = -1;
+int queue[SLOTS];
+int queue_len = 0;
+volatile u32 generation = 0;
+
+void init() { LightLock_Init(&lock); }
+// drop queued frames (seek, new video); a frame being uploaded for the old generation is discarded on publish
+void reset() {
+	LightLock_Lock(&lock);
+	queue_len = 0;
+	shown = -1;
+	generation++;
+	LightLock_Unlock(&lock);
+}
+int acquire() {
+	int res = -1;
+	LightLock_Lock(&lock);
+	for (int i = 0; i < SLOTS && res < 0; i++) {
+		bool used = i == shown;
+		for (int q = 0; q < queue_len; q++) {
+			used |= queue[q] == i;
+		}
+		if (!used) {
+			res = i;
+		}
+	}
+	LightLock_Unlock(&lock);
+	return res;
+}
+void publish(int i, double pts, int width, int height, u32 gen) {
+	LightLock_Lock(&lock);
+	if (gen == generation && queue_len < SLOTS) {
+		slot[i].pts = pts, slot[i].width = width, slot[i].height = height;
+		queue[queue_len++] = i;
+	}
+	LightLock_Unlock(&lock);
+}
+// main thread, inside a frame: the slot to draw (-1: none yet); *more: frames still waiting
+int pick(double clock, bool *more) {
+	LightLock_Lock(&lock);
+	if (queue_len && (shown < 0 || clock < 0 || slot[queue[0]].pts <= clock + SHOW_LEAD)) {
+		shown = queue[0];
+		for (int q = 1; q < queue_len; q++) {
+			queue[q - 1] = queue[q];
+		}
+		queue_len--;
+	}
+	*more = queue_len > 0;
+	int res = shown;
+	LightLock_Unlock(&lock);
+	return res;
+}
+} // namespace present
 int icon_thumbnail_handle = -1;
 C2D_Image vid_banner[2];
 C2D_Image vid_control[2];
@@ -730,10 +794,8 @@ debug_info_view =
 	    vid_recent_time[i] = 0;
     }
 
-    for (int i = 0; i < 2; i++) {
-	    vid_tex_width[i] = 0;
-	    vid_tex_height[i] = 0;
-    }
+    present::init();
+    present::reset();
 
     for (int i = 0; i < 320; i++) {
 	    vid_time[0][i] = 0;
@@ -746,30 +808,15 @@ debug_info_view =
     vid_copy_time[1] = 0;
     vid_convert_time = 0;
 
-    for (int i = 0; i < 2; i++) {
-	    result = Draw_c2d_image_init(&vid_image[i], 1024, 1024, GPU_RGB565);
+    for (int i = 0; i < present::SLOTS; i++) {
+	    result = Draw_c2d_image_init(&present::image[i], VID_TEX_SIZE, VID_TEX_SIZE, GPU_RGB565);
 	    if (result.code != 0) {
 		    Util_err_set_error_message(DEF_ERR_OUT_OF_LINEAR_MEMORY_STR, "", DEF_SAPP0_INIT_STR,
 		                               DEF_ERR_OUT_OF_LINEAR_MEMORY);
 		    Util_err_set_error_show_flag(true);
 		    vid_thread_run = false;
 	    }
-	    Draw_c2d_image_set_filter(&vid_image[i], var_video_linear_filter);
-    }
-    vid_image_right_ready = false;
-    if (var_is_new3ds) {
-	    bool ok = true;
-	    for (int i = 0; i < 2; i++) {
-		    vid_image_right[i] = Image_data();
-		    ok = ok && Draw_c2d_image_init(&vid_image_right[i], VID_RIGHT_TEX_WIDTH, VID_TEX_SIZE, GPU_RGB565).code == 0;
-		    if (vid_image_right[i].c2d.tex) {
-			    Draw_c2d_image_set_filter(&vid_image_right[i], var_video_linear_filter);
-		    }
-	    }
-	    vid_image_right_ready = ok;
-	    if (!ok) {
-		    logger.warning(DEF_SAPP0_INIT_STR, "720p right texture unavailable (linear memory)");
-	    }
+	    Draw_c2d_image_set_filter(&present::image[i], var_video_linear_filter);
     }
 
     result = Draw_load_texture("romfs:/gfx/draw/video_player/banner.t3x", 61, vid_banner, 0, 2);
@@ -892,13 +939,9 @@ debug_info_view =
 	    Draw_free_texture(63);
 	    Draw_free_texture(64);
 
-	    for (int i = 0; i < 2; i++) {
-		    Draw_c2d_image_free(vid_image[i]);
-		    if (vid_image_right[i].c2d.tex) {
-			    Draw_c2d_image_free(vid_image_right[i]);
-		    }
+	    for (int i = 0; i < present::SLOTS; i++) {
+		    Draw_c2d_image_free(present::image[i]);
 	    }
-	    vid_image_right_ready = false;
 
 	    logger.info(DEF_SAPP0_EXIT_STR, "Exited.");
     }
@@ -3190,11 +3233,8 @@ debug_info_view =
 
     void video_set_linear_filter_enabled(bool enabled) {
 	    if (vid_already_init) {
-		    for (int i = 0; i < 2; i++) {
-			    Draw_c2d_image_set_filter(&vid_image[i], enabled);
-			    if (vid_image_right_ready) {
-				    Draw_c2d_image_set_filter(&vid_image_right[i], enabled);
-			    }
+		    for (int i = 0; i < present::SLOTS; i++) {
+			    Draw_c2d_image_set_filter(&present::image[i], enabled);
 		    }
 	    }
     }
@@ -3210,20 +3250,22 @@ debug_info_view =
 	    return vid_play_request && network_decoder.ready && !audio_only_mode ? DEF_DRAW_BLACK : DEFAULT_BACK_COLOR;
     }
     void video_draw_video_frame() {
-	    int texture_index = !texture_index_head;
 	    if (vid_play_request && network_decoder.ready && !audio_only_mode) {
 		    fps_hooks::render_video_drawn();
-		    int tex_w = vid_tex_width[texture_index];
-		    int left_w = std::min(tex_w, VID_TEX_SIZE);
-		    Draw_texture(vid_image[texture_index].c2d, vid_x, vid_y, left_w * vid_zoom,
-		                 vid_tex_height[texture_index] * vid_zoom);
-		    if (tex_w > VID_TEX_SIZE && vid_image_right_ready) { // 720p: the right 256 columns
-			    Draw_texture(vid_image_right[texture_index].c2d, vid_x + left_w * vid_zoom, vid_y,
-			                 (tex_w - VID_TEX_SIZE) * vid_zoom, vid_tex_height[texture_index] * vid_zoom);
+		    bool more = false;
+		    int idx = present::pick(Util_speaker_get_current_timestamp(0, vid_sample_rate), &more);
+		    double shown_pts = vid_current_pos;
+		    if (idx >= 0) {
+			    Draw_texture(present::image[idx].c2d, vid_x, vid_y, present::slot[idx].width * vid_zoom,
+			                 present::slot[idx].height * vid_zoom);
+			    shown_pts = present::slot[idx].pts;
+		    }
+		    if (more) {
+			    var_need_refresh = true; // keep drawing every vsync while frames are waiting
 		    }
 		    // load_caption() (async thread) deletes and replaces the overlay under this lock on every language change
 		    small_resource_lock.lock();
-		    caption_overlay_view->cur_timestamp = vid_current_pos;
+		    caption_overlay_view->cur_timestamp = shown_pts;
 		    caption_overlay_view->draw();
 		    small_resource_lock.unlock();
 	    } else { // r14: no frame (the decoder stopped since the caller's check): the OpenTube tile, not the legacy art
@@ -3482,7 +3524,7 @@ debug_info_view =
 			    vid_zoom = 1;
 			    vid_width = 0;
 			    vid_height = 0;
-			    texture_index_head = 0;
+			    present::reset();
 			    vid_video_format = "n/a";
 			    vid_audio_format = "n/a";
 			    vid_change_video_request = false;
@@ -3501,10 +3543,6 @@ debug_info_view =
 				    vid_recent_time[i] = 0;
 			    }
 
-			    for (int i = 0; i < 2; i++) {
-				    vid_tex_width[i] = 0;
-				    vid_tex_height[i] = 0;
-			    }
 
 			    for (int i = 0; i < 320; i++) {
 				    vid_time[0][i] = 0;
@@ -3656,6 +3694,7 @@ debug_info_view =
 					    network_waiting_status = "Seeking";
 					    audio_worker::hold(); // nothing decoded for the old position reaches the speaker
 					    Util_speaker_clear_buffer(0);
+					    present::reset(); // frames queued for the old position are not shown
 					    network_decoder_critical_lock.lock(); // the converter thread is now suspended
 					    fps_hooks::dec_generation_bump();
 					    vid_current_pos = vid_seek_pos;
@@ -4060,10 +4099,12 @@ debug_info_view =
 					    double cur_sound_pos = Util_speaker_get_current_timestamp(0, vid_sample_rate);
 					    if (cur_sound_pos >= 0) { // if sound is not playing, probably because the video is lagging
 						                          // behind, draw immediately
-						    while (pts - cur_sound_pos > 0.003 && vid_play_request && !vid_seek_request &&
-						           !vid_change_video_request) {
+						    // Glasstube: upload up to UPLOAD_AHEAD early; the main thread shows it on time
+						    while (pts - cur_sound_pos > present::UPLOAD_AHEAD && vid_play_request &&
+						           !vid_seek_request && !vid_change_video_request) {
 							    double sleep_microseconds =
-							        std::min(0.1, (pts - cur_sound_pos - 0.0015) / network_decoder.get_tempo()) *
+							        std::min(0.1, (pts - cur_sound_pos - present::UPLOAD_AHEAD + 0.0015) /
+							                          network_decoder.get_tempo()) *
 							        1000000;
 							    usleep(sleep_microseconds);
 							    cur_sound_pos = Util_speaker_get_current_timestamp(0, vid_sample_rate);
@@ -4079,30 +4120,29 @@ debug_info_view =
 					    osTickCounterUpdate(&counter1);
 
 					    if (!video_skip_drawing) {
-						    vid_tex_width[texture_index_head] = vid_width_org;
-						    vid_tex_height[texture_index_head] = vid_height_org;
-						    // Glasstube: tile copy of the visible region; 720p frames use a second texture for
-						    // columns 1024+ (ui/draw/tile565.hpp)
-						    result = Draw_set_video_texture(&vid_image[texture_index_head], video, vid_width,
-						                                    vid_height, 0, std::min(vid_width_org, VID_TEX_SIZE),
-						                                    vid_height_org, VID_TEX_SIZE, VID_TEX_SIZE);
-						    if (result.code == 0 && vid_width_org > VID_TEX_SIZE) {
-							    if (vid_image_right_ready) {
-								    result = Draw_set_video_texture(&vid_image_right[texture_index_head], video,
-								                                    vid_width, vid_height, VID_TEX_SIZE,
-								                                    std::min(vid_width_org - VID_TEX_SIZE,
-								                                             VID_RIGHT_TEX_WIDTH),
-								                                    vid_height_org, VID_RIGHT_TEX_WIDTH, VID_TEX_SIZE);
+						    // a free slot (neither shown nor queued); waits while 3 frames are in use
+						    u32 gen = present::generation;
+						    int slot_index = present::acquire();
+						    while (slot_index < 0 && vid_play_request && !vid_seek_request &&
+						           !vid_change_video_request) {
+							    usleep(2000);
+							    slot_index = present::acquire();
+						    }
+						    if (slot_index >= 0) {
+							    result = Draw_set_video_texture(&present::image[slot_index], video, vid_width,
+							                                    vid_height, 0, std::min(vid_width_org, VID_TEX_SIZE),
+							                                    std::min(vid_height_org, VID_TEX_SIZE), VID_TEX_SIZE,
+							                                    VID_TEX_SIZE);
+							    if (result.code != 0) {
+								    logger.error(DEF_SAPP0_CONVERT_THREAD_STR,
+								                 "Draw_set_video_texture()..." + result.string +
+								                     result.error_description,
+								                 result.code);
 							    } else {
-								    vid_tex_width[texture_index_head] = VID_TEX_SIZE; // show the left part only
+								    present::publish(slot_index, pts, std::min(vid_width_org, VID_TEX_SIZE),
+								                     std::min(vid_height_org, VID_TEX_SIZE), gen);
 							    }
 						    }
-						    if (result.code != 0) {
-							    logger.error(DEF_SAPP0_CONVERT_THREAD_STR,
-							                 "Draw_set_texture_data()..." + result.string + result.error_description,
-							                 result.code);
-						    }
-						    texture_index_head = !texture_index_head;
 						    fps_hooks::conv_published(pts, network_decoder.get_tempo());
 					    } else {
 						    fps_hooks::conv_skipped_draw();
