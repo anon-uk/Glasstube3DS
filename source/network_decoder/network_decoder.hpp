@@ -165,10 +165,6 @@ class NetworkDecoder {
 	network_decoder_::output_buffer<AVFrame *> video_tmp_frames;
 	network_decoder_::output_buffer<u8 *> video_mvd_tmp_frames;
 	u8 *mvd_frame = NULL; // internal buffer written directly by the mvd service
-	u8 *mvd_packet_buffer = NULL; // reused linear input buffer for mvdstdProcessVideoFrame (Glasstube)
-	size_t mvd_packet_capacity = 0;
-	bool mvd_frames_linear = false; // queued MVD frames are linear: rendered in place, no copy (Glasstube)
-	static constexpr u32 MVD_LINEAR_RESERVE = 6 * 1024 * 1024;
 	u8 *sw_video_output_tmp = NULL;
 	Mutex buffered_pts_list_lock;            // lock of buffered_pts_list
 	std::multiset<double> buffered_pts_list; // used for HW decoder to determine the pts when outputting a frame

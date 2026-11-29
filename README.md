@@ -12,7 +12,7 @@ Glasstube is a fork of [OpenTube](https://github.com/krsvc/OpenTube), which is a
 
 - Smoother video: frames are queued ahead and shown on the vsync that matches the audio clock.
 - Faster streaming (1 MiB range requests, retries with backoff) and faster video page loads (captions and dislikes requested in parallel).
-- Faster video frame upload to the GPU, zero-copy hardware decoding when memory allows, and frame upload on core 3 of the New 3DS. Thumbnails and page loading use core 2.
+- Faster video frame upload to the GPU, and frame upload on core 3 of the New 3DS. Thumbnails and page loading use core 2.
 - Audio is decoded on its own thread, so the video decode thread only feeds the video decoder.
 - Material 3 Expressive themes (M3 Dark is the default, M3 Light) with rounder shapes. OpenTube's four themes are still there.
 - Installs as its own title next to OpenTube and FourthTube. On first start it copies your OpenTube data (`/3ds/opentube/`) once to `/3ds/Glasstube/`.
