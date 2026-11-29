@@ -258,9 +258,22 @@ bool Menu_init(void) {
 	Home_init(); // first running
 	global_current_scene = SceneType::HOME;
 
+	// Glasstube: on New 3DS, thumbnail decoding (JPEG) and page loading / JSON parsing run on core 2 instead of
+	// sharing core 0 with the UI, which made scrolling stutter while lists filled. During playback the decode thread
+	// on core 2 has the higher priority and mostly waits on the hardware decoder. Core 0 when core 2 is unavailable.
+	int worker_core = var_core2_available ? 2 : 0;
 	thumbnail_downloader_thread = threadCreate(thumbnail_downloader_thread_func, (void *)(""), DEF_STACKSIZE,
-	                                           DEF_THREAD_PRIORITY_NORMAL, 0, false);
-	async_task_thread = threadCreate(async_task_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	                                           DEF_THREAD_PRIORITY_NORMAL, worker_core, false);
+	if (!thumbnail_downloader_thread) {
+		thumbnail_downloader_thread = threadCreate(thumbnail_downloader_thread_func, (void *)(""), DEF_STACKSIZE,
+		                                           DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	}
+	async_task_thread =
+	    threadCreate(async_task_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, worker_core, false);
+	if (!async_task_thread) {
+		async_task_thread =
+		    threadCreate(async_task_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	}
 	misc_tasks_thread = threadCreate(misc_tasks_thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
 	Updater_start(); // r15: idle worker; no network until a check is requested (never at boot)
 
