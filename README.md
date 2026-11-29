@@ -10,8 +10,9 @@ Glasstube is a fork of [OpenTube](https://github.com/krsvc/OpenTube), which is a
 
 ## What's different from OpenTube?
 
-- 720p on New 3DS (experimental, hardware decoder). The New 3DS decoder is reported to reach about 20 fps at 720p, so 480p is the recommended quality.
-- Faster video frame upload to the GPU, zero-copy hardware decoding when memory allows, and frame upload on core 3 of the New 3DS.
+- Smoother video: frames are queued ahead and shown on the vsync that matches the audio clock.
+- Faster streaming (1 MiB range requests, retries with backoff) and faster video page loads (captions and dislikes requested in parallel).
+- Faster video frame upload to the GPU, zero-copy hardware decoding when memory allows, and frame upload on core 3 of the New 3DS. Thumbnails and page loading use core 2.
 - Audio is decoded on its own thread, so the video decode thread only feeds the video decoder.
 - Material 3 Expressive themes (M3 Dark is the default, M3 Light) with rounder shapes. OpenTube's four themes are still there.
 - Installs as its own title next to OpenTube and FourthTube. On first start it copies your OpenTube data (`/3ds/opentube/`) once to `/3ds/Glasstube/`.
@@ -41,7 +42,7 @@ The release also includes `SHA256SUMS` if you want to verify your download, and 
 
 - **Old 3DS / 2DS:** start with 144p. In one test video, 144p played smoothly while 240p stuttered. Performance varies by video.
 - You'll still see the green FourthTube animation when the app launches; the boot animation is unchanged.
-- Glasstube 0.1.0 has not been tested on real hardware yet.
+- Glasstube has not been tested on real hardware yet.
 - YouTube can change its internal APIs and break playback. This isn't an official YouTube or Nintendo app.
 
 ## Controls

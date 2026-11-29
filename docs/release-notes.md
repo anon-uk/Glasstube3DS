@@ -1,23 +1,25 @@
-## Glasstube 0.1.0
+## Glasstube 0.2.0
 
-First Glasstube release: a fork of [OpenTube](https://github.com/krsvc/OpenTube) v0.16.2, which is a fork of [FourthTube](https://github.com/erievs/FourthTube).
+A fork of [OpenTube](https://github.com/krsvc/OpenTube) v0.16.2, which is a fork of [FourthTube](https://github.com/erievs/FourthTube).
 
 ### Install with FBI
 Open **Remote Install > Scan QR Code** in FBI and scan this code (also attached as `install-qr.png`), or download `Glasstube.cia` and install it from the SD card.
 
-![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.1.0/docs/images/install-qr.png)
+![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.2.0/docs/images/install-qr.png)
 
 Glasstube installs as its own title (`000400000BF7A300`) next to FourthTube and OpenTube. On first start it copies an existing OpenTube data folder (`/3ds/opentube/`) once into `/3ds/Glasstube/`. The OpenTube folder is only read, never changed.
 
-### Changes since OpenTube 0.16.2
-- **720p on New 3DS (experimental):** uses the hardware decoder. Frames wider than 1024 px are split across two textures. The New 3DS hardware decoder is reported to reach about 20 fps at 720p, so 720p may not keep a full 30 fps. 480p is the recommended quality.
-- **Faster video upload:** frames are copied into GPU textures one 8x8 tile at a time, instead of through a function call every two pixels.
-- **Zero-copy hardware decoding:** decoded frames are written straight into the playback queue when memory allows, which removes a full-frame copy per frame.
-- **Core 3 for frame upload on New 3DS:** keeps core 0 free for the interface and network.
-- **Audio on its own thread:** AAC decoding, tempo/equalizer and resampling run on a separate thread (core 3 on New 3DS, core 0 on Old 3DS). The decode thread now only feeds the video decoder.
-- **Picture fixes:** the decoder's padding columns are no longer stretched into the picture. The top row of the video is correct (the old code repeated row 1).
-- **Stability:** the hardware decoder's input buffer is reused and checked (no unchecked allocation per frame). Corrupt NAL lengths are rejected. If memory is short, playback starts with fewer queued frames instead of failing.
-- **Material 3 Expressive themes:** M3 Dark (the new default) and M3 Light, with rounder shapes. The OpenTube themes are still available.
-- New icon and banner. The updater checks this repository's releases.
+### Changes since 0.1.0
+- **Smoother video:** frames are uploaded up to 45 ms early into three texture slots, and each one is shown at the vsync that matches the audio clock. Before, a 30 fps frame stayed on screen for an uneven 1 to 3 vsyncs, which looked like judder, and fast frame bursts could overwrite a texture the GPU was still drawing. No frames are skipped.
+- **Faster streaming:** up to 1 MiB (4 blocks) per range request instead of 256 KiB, so far fewer round trips. Network errors are retried 3 times with backoff (0.3, 0.6 and 1.2 s) instead of once immediately, so a short Wi-Fi drop no longer stops playback.
+- **Faster video page loads:** captions and dislike counts are now requested in parallel with the page instead of one after the other.
+- **Smoother menus on New 3DS:** thumbnail decoding and page loading run on core 2 instead of sharing core 0 with the interface.
+- 720p is removed. 480p is the highest quality.
+
+### Since OpenTube 0.16.2 (from 0.1.0)
+- Faster GPU upload of video frames, with hardware decoder output written straight into the playback queue.
+- Audio decoding on its own thread. Frame upload and audio run on core 3 of the New 3DS.
+- Material 3 Expressive themes: M3 Dark (default) and M3 Light.
+- Hardware decoder input checked and reused. Playback starts with fewer queued frames when memory is short, instead of failing.
 
 Not yet tested on real hardware. Please report problems with your console model and the video ID.
