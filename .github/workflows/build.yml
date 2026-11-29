@@ -6,6 +6,11 @@ on:
     tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish a release with this tag (vX.Y.Z), created on the selected commit. Empty: build only.'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -46,9 +51,12 @@ jobs:
         if-no-files-found: error
 
     - name: Publish release
-      if: startsWith(github.ref, 'refs/tags/v')
+      if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
       uses: softprops/action-gh-release@v2
       with:
+        tag_name: ${{ inputs.release_tag || github.ref_name }}
+        target_commitish: ${{ github.sha }}
+        name: Glasstube ${{ inputs.release_tag || github.ref_name }}
         files: |
           Glasstube.cia
           Glasstube.3dsx
