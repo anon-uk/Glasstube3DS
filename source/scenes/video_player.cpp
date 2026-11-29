@@ -679,8 +679,15 @@ debug_info_view =
 
 	    vid_decode_thread =
 	        threadCreate(decode_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH, 2, false);
-	    vid_convert_thread =
-	        threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	    // Glasstube: core 3 is idle while the hardware decoder runs; the frame upload there keeps core 0 (UI,
+	    // downloader) free. Falls back to core 0 when core 3 cannot take a thread.
+	    vid_convert_thread = var_core3_available ? threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE,
+	                                                            DEF_THREAD_PRIORITY_NORMAL, 3, false)
+	                                             : NULL;
+	    if (!vid_convert_thread) {
+		    vid_convert_thread =
+		        threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
+	    }
 	    livestream_initer_thread = threadCreate(livestream_initer_thread_func, &network_decoder, DEF_STACKSIZE,
 	                                            DEF_THREAD_PRIORITY_NORMAL, 2, false);
     } else {
@@ -3963,11 +3970,18 @@ debug_info_view =
 					    }
 					    fps_hooks::conv_sync_end(pts, cur_sound_pos);
 					    vid_current_pos = pts;
+					    // Glasstube: a frame already well behind the audio is not uploaded when a newer one is
+					    // waiting, so the texture copy never holds the decoder back (at most 4 in a row, so the
+					    // picture still moves when the decoder itself is the bottleneck)
+					    static int late_skips_in_row = 0;
+					    bool late_skip = cur_sound_pos >= 0 && pts < cur_sound_pos - 0.05 &&
+					                     network_decoder.get_raw_buffer_num() > 0 && late_skips_in_row < 4;
+					    late_skips_in_row = late_skip ? late_skips_in_row + 1 : 0;
 
 					    osTickCounterUpdate(&counter0);
 					    osTickCounterUpdate(&counter1);
 
-					    if (!video_skip_drawing) {
+					    if (!video_skip_drawing && !late_skip) {
 						    vid_tex_width[texture_index_head] = vid_width_org;
 						    vid_tex_height[texture_index_head] = vid_height_org;
 						    // Glasstube: tile copy of the visible region; 720p frames use a second texture for
