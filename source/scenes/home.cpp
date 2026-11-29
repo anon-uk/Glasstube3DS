@@ -21,7 +21,7 @@
 #define MAX_THUMBNAIL_LOAD_REQUEST 12
 
 #define FEED_RELOAD_BUTTON_HEIGHT 18
-#define TOP_HEIGHT 25
+#define TOP_HEIGHT 0 // OpenTube r13: no search bar here (Search is a nav destination); the chip row is the tab selector
 #define VIDEO_TITLE_MAX_WIDTH (320 - SMALL_MARGIN * 2 - VIDEO_LIST_THUMBNAIL_WIDTH)
 
 namespace Home {
@@ -124,9 +124,9 @@ void Home_init(void) {
 			                         })
 			                         ->set_get_background_color([](const View &view) -> u32 {
 				                         if (is_async_task_running(load_oauth_subscribed_channels)) {
-					                         return LIGHT0_BACK_COLOR;
+					                         return POCKET_PRESSED; // loading
 				                         }
-				                         return View::STANDARD_BACKGROUND(view);
+				                         return View::STANDARD_BUTTON_BACKGROUND(view);
 			                         }),
 			                     (new RuleView(0, 0, 320, SMALL_MARGIN))
 			                         ->set_margin(0)
@@ -176,9 +176,9 @@ void Home_init(void) {
 		                 })
 		                 ->set_get_background_color([](const View &view) -> u32 {
 			                 if (is_async_task_running(load_subscription_feed)) {
-				                 return LIGHT0_BACK_COLOR;
+				                 return POCKET_PRESSED; // loading
 			                 }
-			                 return View::STANDARD_BACKGROUND(view);
+			                 return View::STANDARD_BUTTON_BACKGROUND(view);
 		                 }),
 		             (new RuleView(0, 0, 320, SMALL_MARGIN))->set_margin(0)->set_get_background_color([](const View &) {
 			             return DEFAULT_BACK_COLOR;
@@ -233,9 +233,9 @@ void Home_init(void) {
 			                         })
 			                         ->set_get_background_color([](const View &view) -> u32 {
 				                         if (is_async_task_running(load_oauth_subscription_feed)) {
-					                         return LIGHT0_BACK_COLOR;
+					                         return POCKET_PRESSED; // loading
 				                         }
-				                         return View::STANDARD_BACKGROUND(view);
+				                         return View::STANDARD_BUTTON_BACKGROUND(view);
 			                         }),
 			                     (new RuleView(0, 0, 320, SMALL_MARGIN))
 			                         ->set_margin(0)
@@ -256,18 +256,12 @@ void Home_init(void) {
 		}
 	}
 	main_tab_view = (new TabView(0, 0, 320, CONTENT_Y_HIGH - TOP_HEIGHT))
+	                    ->set_style(TabView::Style::CHIPS)
 	                    ->set_views({home_tab_view, channels_tab_view, feed_tab_view})
 	                    ->set_tab_texts<std::function<std::string()>>({[]() { return LOCALIZED(HOME); },
 	                                                                   []() { return LOCALIZED(SUBSCRIBED_CHANNELS); },
 	                                                                   []() { return LOCALIZED(NEW_VIDEOS); }});
-	main_view = (new VerticalListView(0, 0, 320))
-	                ->set_views({(new CustomView(0, 0, 320, 25))
-	                                 ->set_draw([](const CustomView &) { return Search_get_search_bar_view()->draw(); })
-	                                 ->set_update([](const CustomView &, Hid_info key) {
-		                                 return Search_get_search_bar_view()->update(key);
-	                                 }),
-	                             main_tab_view})
-	                ->set_draw_order({1, 0});
+	main_view = (new VerticalListView(0, 0, 320))->set_views({main_tab_view});
 
 	queue_async_task(load_home_page, NULL);
 	load_subscription();
@@ -362,9 +356,9 @@ void Home_rebuild_channels_tab(void) {
 				                         })
 				                         ->set_get_background_color([](const View &view) -> u32 {
 					                         if (is_async_task_running(load_oauth_subscribed_channels)) {
-						                         return LIGHT0_BACK_COLOR;
+						                         return POCKET_PRESSED; // loading
 					                         }
-					                         return View::STANDARD_BACKGROUND(view);
+					                         return View::STANDARD_BUTTON_BACKGROUND(view);
 				                         }),
 				                     (new RuleView(0, 0, 320, SMALL_MARGIN))
 				                         ->set_margin(0)
@@ -458,9 +452,9 @@ void Home_rebuild_feed_tab(void) {
 			                         })
 			                         ->set_get_background_color([](const View &view) -> u32 {
 				                         if (is_async_task_running(load_subscription_feed)) {
-					                         return LIGHT0_BACK_COLOR;
+					                         return POCKET_PRESSED; // loading
 				                         }
-				                         return View::STANDARD_BACKGROUND(view);
+				                         return View::STANDARD_BUTTON_BACKGROUND(view);
 			                         }),
 			                     (new RuleView(0, 0, 320, SMALL_MARGIN))
 			                         ->set_margin(0)
@@ -498,9 +492,9 @@ void Home_rebuild_feed_tab(void) {
 				                         })
 				                         ->set_get_background_color([](const View &view) -> u32 {
 					                         if (is_async_task_running(load_oauth_subscription_feed)) {
-						                         return LIGHT0_BACK_COLOR;
+						                         return POCKET_PRESSED; // loading
 					                         }
-					                         return View::STANDARD_BACKGROUND(view);
+					                         return View::STANDARD_BUTTON_BACKGROUND(view);
 				                         }),
 				                     (new RuleView(0, 0, 320, SMALL_MARGIN))
 				                         ->set_margin(0)
@@ -589,7 +583,8 @@ void Home_resume(std::string arg) {
 // async functions
 static SuccinctVideoView *convert_video_to_view(const YouTubeVideoSuccinct &video) {
 	SuccinctVideoView *res = new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT);
-	res->set_title_lines(truncate_str(video.title, 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5));
+	res->set_title_lines({video.title}); // the row wraps it to its own width
+	res->set_channel_name(video.author);
 	res->set_auxiliary_lines({video.views_str, video.publish_date});
 	res->set_bottom_right_overlay(video.duration_text);
 	res->set_thumbnail_url(video.thumbnail_url);
@@ -797,8 +792,9 @@ static void load_subscription_feed(void *) {
 		for (auto video : i.second) {
 			SuccinctVideoView *cur_view = (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT));
 
-			cur_view->set_title_lines(truncate_str(video.title, VIDEO_TITLE_MAX_WIDTH, 2, 0.5, 0.5));
+			cur_view->set_title_lines({video.title});
 			cur_view->set_thumbnail_url(video.thumbnail_url);
+			cur_view->set_channel_name(video.author);
 			cur_view->set_auxiliary_lines({video.publish_date, video.views_str});
 			cur_view->set_bottom_right_overlay(video.duration_text);
 			cur_view->set_get_background_color(View::STANDARD_BACKGROUND);
@@ -922,7 +918,7 @@ static void load_oauth_subscription_feed(void *) {
 				if (!video_id.empty() && !title.empty()) {
 					SuccinctVideoView *cur_view = (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT));
 
-					cur_view->set_title_lines(truncate_str(title, VIDEO_TITLE_MAX_WIDTH, 2, 0.5, 0.5));
+					cur_view->set_title_lines({title});
 					cur_view->set_thumbnail_url(thumbnail_url);
 					cur_view->set_auxiliary_lines({publish_date, views_str});
 					cur_view->set_bottom_right_overlay(duration_text);
@@ -1062,7 +1058,7 @@ static void load_oauth_subscription_feed_more(void *) {
 				if (!video_id.empty() && !title.empty()) {
 					SuccinctVideoView *cur_view = (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT));
 
-					cur_view->set_title_lines(truncate_str(title, VIDEO_TITLE_MAX_WIDTH, 2, 0.5, 0.5));
+					cur_view->set_title_lines({title});
 					cur_view->set_thumbnail_url(thumbnail_url);
 					cur_view->set_auxiliary_lines({publish_date, views_str});
 					cur_view->set_bottom_right_overlay(duration_text);
@@ -1178,6 +1174,26 @@ static void load_oauth_subscribed_channels(void *) {
 	resource_lock.unlock();
 }
 
+static const char *const HOME_HINT_OPEN = "Open";
+// the list the cue follows: the visible tab's (nested Account / Local tabs included)
+static void home_cue_target(VerticalListView **list, ScrollView **scroll) {
+	*list = NULL, *scroll = NULL;
+	int tab = main_tab_view->selected_tab;
+	if (tab == 0) {
+		*list = home_videos_list_view, *scroll = home_tab_view;
+		return;
+	}
+	TabView *nested = dynamic_cast<TabView *>(tab == 1 ? channels_tab_view : feed_tab_view);
+	bool oauth = nested && nested->selected_tab == 0;
+	if (tab == 1) {
+		*list = oauth ? oauth_channels_list_view : local_channels_list_view;
+		*scroll = oauth ? oauth_channels_tab_view : local_channels_tab_view;
+	} else {
+		*list = oauth ? oauth_feed_videos_list_view : local_feed_videos_list_view;
+		*scroll = oauth ? oauth_feed_videos_view : local_feed_videos_view;
+	}
+}
+
 void Home_draw(void) {
 	Hid_info key;
 	Util_hid_query_key_state(&key);
@@ -1185,15 +1201,25 @@ void Home_draw(void) {
 	thumbnail_set_active_scene(SceneType::HOME);
 
 	bool video_playing_bar_show = video_is_playing();
-	CONTENT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+	CONTENT_Y_HIGH = shell::content_bottom(video_playing_bar_show);
 	main_tab_view->update_y_range(0, CONTENT_Y_HIGH - TOP_HEIGHT);
+	if (shell::home_tab_request != -1) { // Home / Subs in the nav
+		main_tab_view->selected_tab = std::min<int>(shell::home_tab_request, main_tab_view->views.size() - 1);
+		shell::home_tab_request = -1;
+		var_need_refresh = true;
+	}
+	shell::home_tab = main_tab_view->selected_tab;
+	shell::set_top_hints({{"A", shell::tr("HINT_OPEN", HOME_HINT_OPEN)},
+	                      {"dud", shell::tr("HINT_BROWSE", "Browse")},
+	                      {"L R", shell::tr("HINT_FILTERS", "Filters")},
+	                      {"START", shell::tr("HINT_MENU", "Menu")}});
 
 	if (var_need_refresh || !var_eco_mode) {
 		var_need_refresh = false;
 		Draw_frame_ready();
 		video_draw_top_screen();
 
-		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 
 		resource_lock.lock();
 		main_view->draw();
@@ -1202,7 +1228,7 @@ void Home_draw(void) {
 		if (video_playing_bar_show) {
 			video_draw_playing_bar();
 		}
-		draw_overlay_menu(CONTENT_Y_HIGH - OVERLAY_MENU_ICON_SIZE - main_tab_view->tab_selector_height);
+		draw_overlay_menu(CONTENT_Y_HIGH);
 
 		if (Util_expl_query_show_flag()) {
 			Util_expl_draw();
@@ -1226,7 +1252,7 @@ void Home_draw(void) {
 	} else if (Util_expl_query_show_flag()) {
 		Util_expl_main(key);
 	} else {
-		update_overlay_menu(&key);
+		bool taken = update_overlay_menu(&key);
 
 		home_tab_view->update_y_range(0, CONTENT_Y_HIGH - TOP_HEIGHT - main_tab_view->tab_selector_height);
 
@@ -1281,7 +1307,21 @@ void Home_draw(void) {
 		if (feed_fixed) {
 			feed_fixed->update_y_range(0, CONTENT_Y_HIGH - TOP_HEIGHT - main_tab_view->tab_selector_height);
 		}
-		main_view->update(key);
+		if (taken) { // the shell owns this frame: a held row / mini-player touch ends without its action
+			main_view->reset_holding_status();
+			video_cancel_playing_bar_gesture();
+		} else {
+			main_view->update(key);
+		}
+		shell::home_tab = main_tab_view->selected_tab; // L / R or a chip tap
+		if (shell::home_tab >= 1) {
+			shell::last_subs_tab = shell::home_tab;
+		}
+		// cue: D-pad up / down selects, A opens (r12d: A opened the search keyboard, now the Search destination)
+		VerticalListView *cue_list;
+		ScrollView *cue_scroll;
+		home_cue_target(&cue_list, &cue_scroll);
+		cue::update(cue_list, cue_scroll, 0, key);
 		if (clicked_url != "") {
 			global_intent.next_scene = clicked_is_video ? SceneType::VIDEO_PLAYER : SceneType::CHANNEL;
 			global_intent.arg = clicked_url;
@@ -1289,10 +1329,6 @@ void Home_draw(void) {
 		}
 		if (video_playing_bar_show) {
 			video_update_playing_bar(key);
-		}
-
-		if (key.p_a) {
-			Search_show_search_keyboard();
 		}
 
 		if (key.p_b) {

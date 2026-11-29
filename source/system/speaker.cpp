@@ -118,6 +118,25 @@ void Util_speaker_exit(int play_ch) {
 	}
 }
 
+#ifdef DEF_FPS_DIAG
+// DIAGNOSTIC ONLY (ECO_AUDIO_DIAGNOSIS.md): samples per channel still ahead of the DSP (QUEUED buffers plus the rest of
+// the PLAYING one). Read-only; the same unlocked status reads as the rest of this file. Host-tested verbatim
+// (tests/host/test_fps_audio.cpp).
+u32 Util_speaker_queued_samples(int play_ch) {
+	u32 total = 0;
+	for (int i = 0; i < BUFFER_SIZE; i++) {
+		const ndspWaveBuf &buf = util_ndsp_buffer[play_ch][i];
+		if (buf.status == NDSP_WBUF_QUEUED) {
+			total += buf.nsamples;
+		} else if (buf.status == NDSP_WBUF_PLAYING) {
+			u32 pos = ndspChnGetSamplePos(play_ch);
+			total += pos < buf.nsamples ? buf.nsamples - pos : 0;
+		}
+	}
+	return total;
+}
+#endif
+
 bool Util_speaker_is_buffer_empty(int play_ch) {
 	for (int i = 0; i < BUFFER_SIZE; i++) {
 		if (util_ndsp_buffer[play_ch][i].status == NDSP_WBUF_QUEUED ||

@@ -8,6 +8,7 @@
 /*
        0 ~   95  (128) Basic latin
       96 ~  223   (96) Latin 1 supplement
+          (4) Latin extended-A: only Hungarian Ő ő Ű ű (OpenTube r14, scripts/make_hungarian_glyphs.py)
      224 ~  319   (96) Ipa extensions
      320 ~  399   (80) Spacing modifier letters
      400 ~  511  (112) Combining diacritical marks
@@ -67,7 +68,7 @@ static bool inline is_ignored_character(u32 c) { return (c >> 4) == 0xE2808 || (
 struct FontTable {
 	std::string font_block_names[FONT_BLOCK_NUM];
 	int font_block_char_num[FONT_BLOCK_NUM] = {
-	    128, 96, 96,  80,  112, 135, 256, 48,  89, 88,  255,  128, 79,  72,  96,  88,  90,
+	    128, 96, 4, 96,  80,  112, 135, 256, 48,  89, 88,  255,  128, 79,  72,  96,  88,  90,
 	    87,  67, 211, 88,  640, 128, 63,  233, 71, 42,  33,   112, 256, 256, 11,  160, 128,
 	    32,  96, 256, 192, 128, 252, 64,  93,  96, 256, 1165, 55,  32,  225, 768, 80,
 	};

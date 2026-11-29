@@ -1,4 +1,5 @@
 #include "ui/views/specialized/post.hpp"
+#include "ui/modern.hpp"
 #include "network_decoder/thumbnail_loader.hpp"
 #include "util/log.hpp"
 #include "util/timestamp_parser.hpp"
@@ -38,11 +39,11 @@ void PostView::draw_() const {
 	if (lines_shown < content_lines.size()) {
 		cur_y += SMALL_MARGIN;
 		if (cur_y < 240 && cur_y + DEFAULT_FONT_INTERVAL > 0) {
-			Draw(LOCALIZED(SHOW_MORE), content_x_pos(), cur_y - 2, 0.5, 0.5, DEF_DRAW_GRAY);
+			Draw(LOCALIZED(SHOW_MORE), content_x_pos(), cur_y - 2, 0.5, 0.5, LIGHT1_TEXT_COLOR);
 			if (show_more_holding) {
-				Draw_line(content_x_pos(), cur_y + DEFAULT_FONT_INTERVAL, DEF_DRAW_GRAY,
+				Draw_line(content_x_pos(), cur_y + DEFAULT_FONT_INTERVAL, LIGHT1_TEXT_COLOR,
 				          content_x_pos() + Draw_get_width(LOCALIZED(SHOW_MORE), 0.5), cur_y + DEFAULT_FONT_INTERVAL,
-				          DEF_DRAW_GRAY, 1);
+				          LIGHT1_TEXT_COLOR, 1);
 			}
 		}
 		cur_y += DEFAULT_FONT_INTERVAL;
@@ -77,7 +78,8 @@ void PostView::draw_() const {
 		}
 		cur_y += SMALL_MARGIN;
 
-		Draw_texture(var_texture_thumb_up[var_night_mode], content_x_pos(), cur_y, 16, 16);
+		// vector icon centered in the same 16x16 slot (thumb_up.t3x draws as an opaque square on the themed sheets)
+		modern::icon(modern::Icon::LIKE, content_x_pos() + 8, cur_y + 8, 16, LIGHT1_TEXT_COLOR);
 		Draw(upvote_str, content_x_pos() + 16 + SMALL_MARGIN, cur_y + 1, 0.44, 0.44, LIGHT1_TEXT_COLOR);
 		cur_y += 16 + SMALL_MARGIN;
 

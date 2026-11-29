@@ -1,12 +1,13 @@
 #include "headers.hpp"
 #include "ui/colors.hpp"
+#include "system/fps_diag_glue.hpp"
 
 namespace Draw_ {
 double draw_frametime[20] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
 C2D_Font system_fonts[4];
-C3D_RenderTarget *screen[3];
+C3D_RenderTarget *screen[2];
 C2D_SpriteSheet sheet_texture[128];
 C2D_Image wifi_icon_image[9];
 C2D_Image battery_level_icon_image[21];
@@ -228,9 +229,9 @@ Result_with_string Draw_c2d_image_init(Image_data *c2d_image, int tex_size_x, in
 
 void Draw_c2d_image_free(Image_data c2d_image) {
 	linearFree_concurrent(c2d_image.c2d.tex->data);
+	c2d_image.c2d.tex->data = NULL; // before the C3D_Tex block itself goes back to the linear heap
 	linearFree_concurrent(c2d_image.c2d.tex);
 	linearFree_concurrent(c2d_image.subtex);
-	c2d_image.c2d.tex->data = NULL;
 	c2d_image.c2d.tex = NULL;
 	c2d_image.c2d.subtex = NULL;
 	c2d_image.subtex = NULL;
@@ -532,7 +533,7 @@ void Draw_touch_pos(void) {
 }
 
 void Draw_top_ui(void) {
-	Draw_texture(var_square_image[0], DEF_DRAW_BLACK, 0.0, 0.0, 400.0, 15.0);
+	Draw_texture(var_square_image[0], POCKET_DARK_BACKGROUND, 0.0, 0.0, 400.0, 15.0);
 	Draw_texture(wifi_icon_image[var_wifi_signal], DEF_DRAW_NO_COLOR, 360.0, 0.0, 15.0, 15.0);
 	Draw_texture(battery_level_icon_image[var_battery_level_raw / 5], DEF_DRAW_NO_COLOR, 315.0, 0.0, 30.0, 15.0);
 	Draw_texture(eco_image[var_eco_mode], DEF_DRAW_NO_COLOR, 345.0, 0.0, 15.0, 15.0);
@@ -644,11 +645,9 @@ Result_with_string Draw_init(bool wide) {
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
 	C2D_Prepare();
 	screen[0] = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-	screen[1] = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
-	screen[2] = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+	screen[1] = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 	C2D_TargetClear(screen[0], C2D_Color32f(0, 0, 0, 0));
 	C2D_TargetClear(screen[1], C2D_Color32f(0, 0, 0, 0));
-	C2D_TargetClear(screen[2], C2D_Color32f(0, 0, 0, 0));
 	osTickCounterStart(&draw_frame_time_timer);
 
 	result = Draw_load_texture("romfs:/gfx/draw/wifi_signal.t3x", 0, wifi_icon_image, 0, 9);
@@ -685,21 +684,18 @@ Result_with_string Draw_init(bool wide) {
 	return result;
 }
 
-void Draw_reinit(bool wide, bool stereo3d) {
+void Draw_reinit(bool wide) {
 	C2D_Fini();
 	C3D_Fini();
 	// gfxExit();
 
 	// gfxInitDefault();
 	gfxSetWide(wide);
-	gfxSet3D(stereo3d);
-
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
 	C2D_Prepare();
 	screen[0] = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
-	screen[1] = C2D_CreateScreenTarget(GFX_TOP, GFX_RIGHT);
-	screen[2] = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
+	screen[1] = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 }
 
 Result_with_string Draw_load_system_font(int system_font_num) {
@@ -754,17 +750,23 @@ void Draw_exit(void) {
 	gfxExit();
 }
 
-void Draw_frame_ready(void) { C3D_FrameBegin(C3D_FRAME_SYNCDRAW); }
+void Draw_frame_ready(void) {
+	fps_hooks::frame_begin_enter(); // diagnostic only (system/fps_diag_glue.hpp), empty unless DEF_FPS_DIAG
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	fps_hooks::frame_begin_exit();
+}
 
 void Draw_screen_ready(int screen_num, int abgr8888) {
-	if (screen_num >= 0 && screen_num <= 2) {
+	if (screen_num >= 0 && screen_num <= 1) {
 		C2D_TargetClear(screen[screen_num], abgr8888);
 		C2D_SceneBegin(screen[screen_num]);
 	}
 }
 
 void Draw_apply_draw(void) {
+	fps_hooks::submit_enter();
 	C3D_FrameEnd(0);
+	fps_hooks::submit_exit();
 	osTickCounterUpdate(&draw_frame_time_timer);
 	draw_frametime[19] = osTickCounterRead(&draw_frame_time_timer);
 	for (int i = 0; i < 19; i++) {

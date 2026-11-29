@@ -7,6 +7,7 @@ enum class ThumbnailType {
 	VIDEO_THUMBNAIL, // default.jpg is offered in 4:3 aspect ratio, so trim to 16:9
 	VIDEO_BANNER,    // if width is 1060, it's manually trimmed into 1024
 	ICON,            // rounded
+	VIDEO_PREVIEW,   // OpenTube r14: the top-screen hero's own larger image (mqdefault, 320x180); never byte-cached
 };
 
 #define PRIORITY_FOREGROUND 100000

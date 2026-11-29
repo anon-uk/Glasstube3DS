@@ -26,6 +26,7 @@
 #define TAB_SELECTOR_SELECTED_LINE_HEIGHT 3
 #define SUBSCRIBE_BUTTON_WIDTH 90
 #define SUBSCRIBE_BUTTON_HEIGHT 25
+#define SORT_ROW_HEIGHT 28 // the sort selector's row: built and restored by the loaders at the same height
 #define COMMUNITY_POST_MAX_WIDTH (320 - (POST_ICON_SIZE + 2 * SMALL_MARGIN))
 
 #define COMMUNITY_POST_MAX_LINES 100
@@ -99,7 +100,7 @@ void Channel_init(void) {
 	banner_view = new ImageView(0, 0, 320, BANNER_HEIGHT);
 	channel_view = new ChannelView(0, 0, 320, CHANNEL_ICON_SIZE + SMALL_MARGIN * 2);
 
-	video_sort_selector = (new SelectorView(0, 0, 320, MIDDLE_FONT_INTERVAL, false))
+	video_sort_selector = (new SelectorView(0, 0, 320, SORT_ROW_HEIGHT, false))
 	                          ->set_texts({(std::function<std::string()>)[]() { return LOCALIZED(LATEST);
 }
 , (std::function<std::string()>)[]() { return LOCALIZED(POPULAR); }
@@ -110,7 +111,7 @@ void Channel_init(void) {
 	video_sort_request = cur_video_sort_type = view.selected_button;
 	                          });
 
-    streams_sort_selector = (new SelectorView(0, 0, 320, MIDDLE_FONT_INTERVAL, false))
+    streams_sort_selector = (new SelectorView(0, 0, 320, SORT_ROW_HEIGHT, false))
 	                            ->set_texts({(std::function<std::string()>)[]() { return LOCALIZED(LATEST);
     }
     , (std::function<std::string()>)[]() { return LOCALIZED(POPULAR); }
@@ -121,7 +122,7 @@ void Channel_init(void) {
 	streams_sort_request = cur_streams_sort_type = view.selected_button;
 	                            });
 
-    shorts_sort_selector = (new SelectorView(0, 0, 320, MIDDLE_FONT_INTERVAL, false))
+    shorts_sort_selector = (new SelectorView(0, 0, 320, SORT_ROW_HEIGHT, false))
 	                           ->set_texts({(std::function<std::string()>)[]() { return LOCALIZED(LATEST);
     }
     , (std::function<std::string()>)[]() { return LOCALIZED(POPULAR); }
@@ -217,15 +218,15 @@ void Channel_init(void) {
             ->set_views(
                 {(new VerticalListView(0, 0, 320))
                      ->set_views(
-                         {(new HorizontalListView(0, 0, MIDDLE_FONT_INTERVAL))->set_views({video_sort_selector}),
+                         {(new HorizontalListView(0, 0, SORT_ROW_HEIGHT))->set_views({video_sort_selector}),
                           (new RuleView(0, 0, 320, 2)), video_list_view, video_load_more_view}),
                  (new VerticalListView(0, 0, 320))
                      ->set_views(
-                         {(new HorizontalListView(0, 0, MIDDLE_FONT_INTERVAL))->set_views({streams_sort_selector}),
+                         {(new HorizontalListView(0, 0, SORT_ROW_HEIGHT))->set_views({streams_sort_selector}),
                           (new RuleView(0, 0, 320, 2)), stream_list_view, stream_load_more_view}),
                  (new VerticalListView(0, 0, 320))
                      ->set_views(
-                         {(new HorizontalListView(0, 0, MIDDLE_FONT_INTERVAL))->set_views({shorts_sort_selector}),
+                         {(new HorizontalListView(0, 0, SORT_ROW_HEIGHT))->set_views({shorts_sort_selector}),
                           (new RuleView(0, 0, 320, 2)), shorts_list_view, shorts_load_more_view}),
                  (new EmptyView(0, 0, 320, 0)),
                  (new VerticalListView(0, 0, 320))
@@ -287,7 +288,7 @@ void Channel_init(void) {
 
     View *video2view(const YouTubeVideoSuccinct &video) {
 	    return (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT))
-	        ->set_title_lines(truncate_str(video.title, 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5))
+	        ->set_title_lines({video.title})
 	        ->set_thumbnail_url(video.thumbnail_url)
 	        ->set_auxiliary_lines({video.publish_date, video.views_str})
 	        ->set_bottom_right_overlay(video.duration_text)
@@ -296,7 +297,7 @@ void Channel_init(void) {
     }
     View *stream2view(const YouTubeVideoSuccinct &stream) {
 	    return (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT))
-	        ->set_title_lines(truncate_str(stream.title, 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5))
+	        ->set_title_lines({stream.title})
 	        ->set_thumbnail_url(stream.thumbnail_url)
 	        ->set_auxiliary_lines({stream.publish_date, stream.views_str})
 	        ->set_bottom_right_overlay(stream.duration_text)
@@ -306,7 +307,7 @@ void Channel_init(void) {
 
     View *shorts2view(const YouTubeVideoSuccinct &shorts) {
 	    return (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT))
-	        ->set_title_lines(truncate_str(shorts.title, 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5))
+	        ->set_title_lines({shorts.title})
 	        ->set_thumbnail_url(shorts.thumbnail_url)
 	        ->set_auxiliary_lines({shorts.publish_date, shorts.views_str})
 	        ->set_bottom_right_overlay("")
@@ -315,7 +316,7 @@ void Channel_init(void) {
     }
     View *playlist2view(const YouTubePlaylistSuccinct &playlist) {
 	    return (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT))
-	        ->set_title_lines(truncate_str(playlist.title, 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5))
+	        ->set_title_lines({playlist.title})
 	        ->set_thumbnail_url(playlist.thumbnail_url)
 	        ->set_auxiliary_lines({playlist.video_count_str})
 	        ->set_is_playlist(true)
@@ -545,7 +546,7 @@ void Channel_init(void) {
 	    auto video_tab_view = dynamic_cast<VerticalListView *>(tab_view->views[0]);
 	    if (!channel_info.video_sort_token_newest.empty() || !channel_info.video_sort_token_popular.empty() ||
 	        !channel_info.video_sort_token_oldest.empty()) {
-		    dynamic_cast<HorizontalListView *>(video_tab_view->views[0])->update_y_range(0, MIDDLE_FONT_INTERVAL);
+		    dynamic_cast<HorizontalListView *>(video_tab_view->views[0])->update_y_range(0, SORT_ROW_HEIGHT);
 		    video_tab_view->views[0]->set_is_visible(true);
 		    dynamic_cast<RuleView *>(video_tab_view->views[1])->update_y_range(0, 2);
 		    video_tab_view->views[1]->set_is_visible(true);
@@ -586,7 +587,7 @@ void Channel_init(void) {
 	    auto streams_tab_view = dynamic_cast<VerticalListView *>(tab_view->views[1]);
 	    if (!channel_info.streams_sort_token_newest.empty() || !channel_info.streams_sort_token_popular.empty() ||
 	        !channel_info.streams_sort_token_oldest.empty()) {
-		    dynamic_cast<HorizontalListView *>(streams_tab_view->views[0])->update_y_range(0, MIDDLE_FONT_INTERVAL);
+		    dynamic_cast<HorizontalListView *>(streams_tab_view->views[0])->update_y_range(0, SORT_ROW_HEIGHT);
 		    streams_tab_view->views[0]->set_is_visible(true);
 		    dynamic_cast<RuleView *>(streams_tab_view->views[1])->update_y_range(0, 2);
 		    streams_tab_view->views[1]->set_is_visible(true);
@@ -627,7 +628,7 @@ void Channel_init(void) {
 	    auto shorts_tab_view = dynamic_cast<VerticalListView *>(tab_view->views[2]);
 	    if (!channel_info.shorts_sort_token_newest.empty() || !channel_info.shorts_sort_token_popular.empty() ||
 	        !channel_info.shorts_sort_token_oldest.empty()) {
-		    dynamic_cast<HorizontalListView *>(shorts_tab_view->views[0])->update_y_range(0, MIDDLE_FONT_INTERVAL);
+		    dynamic_cast<HorizontalListView *>(shorts_tab_view->views[0])->update_y_range(0, SORT_ROW_HEIGHT);
 		    shorts_tab_view->views[0]->set_is_visible(true);
 		    dynamic_cast<RuleView *>(shorts_tab_view->views[1])->update_y_range(0, 2);
 		    shorts_tab_view->views[1]->set_is_visible(true);
@@ -771,7 +772,7 @@ void Channel_init(void) {
 	    auto streams_tab_view = dynamic_cast<VerticalListView *>(tab_view->views[1]);
 	    if (!channel_info.streams_sort_token_newest.empty() || !channel_info.streams_sort_token_popular.empty() ||
 	        !channel_info.streams_sort_token_oldest.empty()) {
-		    dynamic_cast<HorizontalListView *>(streams_tab_view->views[0])->update_y_range(0, MIDDLE_FONT_INTERVAL);
+		    dynamic_cast<HorizontalListView *>(streams_tab_view->views[0])->update_y_range(0, SORT_ROW_HEIGHT);
 		    streams_tab_view->views[0]->set_is_visible(true);
 		    dynamic_cast<RuleView *>(streams_tab_view->views[1])->update_y_range(0, 2);
 		    streams_tab_view->views[1]->set_is_visible(true);
@@ -873,7 +874,7 @@ void Channel_init(void) {
 	    auto shorts_tab_view = dynamic_cast<VerticalListView *>(tab_view->views[2]);
 	    if (!channel_info.shorts_sort_token_newest.empty() || !channel_info.shorts_sort_token_popular.empty() ||
 	        !channel_info.shorts_sort_token_oldest.empty()) {
-		    dynamic_cast<HorizontalListView *>(shorts_tab_view->views[0])->update_y_range(0, MIDDLE_FONT_INTERVAL);
+		    dynamic_cast<HorizontalListView *>(shorts_tab_view->views[0])->update_y_range(0, SORT_ROW_HEIGHT);
 		    shorts_tab_view->views[0]->set_is_visible(true);
 		    dynamic_cast<RuleView *>(shorts_tab_view->views[1])->update_y_range(0, 2);
 		    shorts_tab_view->views[1]->set_is_visible(true);
@@ -999,6 +1000,39 @@ void Channel_init(void) {
 	    }
     }
 
+    // OpenTube r13 cue: the visible tab's video list (videos / streams / shorts); other tabs show the channel itself
+    static void channel_cue_update(const Hid_info &key) {
+	    if (!tab_view || main_view->views.size() < 3 || tab_view->selected_tab < 0 ||
+	        tab_view->selected_tab >= (int)tab_view->views.size()) {
+		    return;
+	    }
+	    int t = tab_view->selected_tab;
+	    VerticalListView *list = t == 0 ? video_list_view : t == 1 ? stream_list_view : t == 2 ? shorts_list_view : NULL;
+	    VerticalListView *page = dynamic_cast<VerticalListView *>(tab_view->views[t]);
+	    if (!list || !page || list->views.empty()) {
+		    shell::Preview p;
+		    p.kind = shell::Preview::Kind::CHANNEL;
+		    p.title = channel_info.name;
+		    p.meta = channel_info.subscriber_count_str;
+		    p.thumbnail_url = channel_info.icon_url;
+		    p.round_thumbnail = true;
+		    if (p.title.empty()) {
+			    shell::preview_clear();
+		    } else {
+			    shell::preview_set(p);
+		    }
+		    return;
+	    }
+	    double top = cue::list_top_in(main_view, tab_view) + tab_view->tab_selector_height;
+	    for (auto v : page->views) {
+		    if (v == list) {
+			    break;
+		    }
+		    top += v->get_height() + page->margin;
+	    }
+	    cue::update(list, main_view, top, key);
+    }
+
     void Channel_draw(void) {
 	    Hid_info key;
 	    Util_hid_query_key_state(&key);
@@ -1006,7 +1040,11 @@ void Channel_init(void) {
 	    thumbnail_set_active_scene(SceneType::CHANNEL);
 
 	    bool video_playing_bar_show = video_is_playing();
-	    VIDEO_LIST_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+	    VIDEO_LIST_Y_HIGH = shell::content_bottom(video_playing_bar_show);
+	    shell::set_top_hints({{"A", shell::tr("HINT_OPEN", "Open")},
+	                          {"dud", shell::tr("HINT_BROWSE", "Browse")},
+	                          {"L R", shell::tr("HINT_FILTERS", "Filters")},
+	                          {"B", shell::tr("HINT_BACK", "Back")}});
 	    main_view->update_y_range(0, VIDEO_LIST_Y_HIGH);
 
 	    if (var_need_refresh || !var_eco_mode) {
@@ -1014,7 +1052,7 @@ void Channel_init(void) {
 		    Draw_frame_ready();
 		    video_draw_top_screen();
 
-		    Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		    Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 
 		    resource_lock.lock();
 		    main_view->draw();
@@ -1023,8 +1061,7 @@ void Channel_init(void) {
 		    if (video_playing_bar_show) {
 			    video_draw_playing_bar();
 		    }
-		    draw_overlay_menu(video_playing_bar_show ? 240 - OVERLAY_MENU_ICON_SIZE - VIDEO_PLAYING_BAR_HEIGHT
-		                                             : 240 - OVERLAY_MENU_ICON_SIZE);
+		    draw_overlay_menu(VIDEO_LIST_Y_HIGH);
 
 		    if (Util_expl_query_show_flag()) {
 			    Util_expl_draw();
@@ -1046,14 +1083,21 @@ void Channel_init(void) {
 	    } else if (Util_expl_query_show_flag()) {
 		    Util_expl_main(key);
 	    } else {
-		    update_overlay_menu(&key);
+		    bool taken = update_overlay_menu(&key);
 
 		    resource_lock.lock();
 
+		    if (taken) { // the shell owns this frame: a held row / mini-player touch ends without its action
+			    main_view->reset_holding_status();
+			    video_cancel_playing_bar_gesture();
+		    }
 		    if (video_playing_bar_show) {
 			    video_update_playing_bar(key);
 		    }
-		    main_view->update(key);
+		    if (!taken) {
+			    main_view->update(key);
+		    }
+		    channel_cue_update(key);
 
 		    // community post thumbnail requests update
 		    if (channel_info.community_posts.size()) {

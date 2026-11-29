@@ -702,3 +702,12 @@ enum AVChromaLocation {
 };
 
 #endif /* AVUTIL_PIXFMT_H */
+
+/*
+ * Modification notice (GNU LGPL 2.1, section 2(b)): this file differs from
+ * windows-server-2003/FFmpeg commit 125da06c6a2cbc35945782b76097f45d0472cfaf (2023-11-02).
+ * Changed by windows-server-2003 on 2024-03-12 in windows-server-2003/FFmpeg commit
+ * 525e9d7d85c1 "More fixes regarding enum size":
+ * adds AV_PIX_FMT_TERMINATING = 0x7FFFFFFF so the enum is 32 bits wide.
+ * OpenTube redistributes the file with that change and no other change.
+ */

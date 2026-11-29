@@ -78,13 +78,14 @@ struct ChannelView : public FixedSizeView {
 			}
 
 			bool is_subscribed = get_is_subscribed();
-			u32 subscribe_button_color = is_subscribed ? LIGHT1_BACK_COLOR : 0xFF4040EE;
 			std::string subscribe_button_str = is_subscribed ? LOCALIZED(SUBSCRIBED) : LOCALIZED(SUBSCRIBE);
 			float button_x = x1 - SMALL_MARGIN * 2 - SUBSCRIBE_BUTTON_WIDTH;
 			float button_y = y0 + SMALL_MARGIN + CHANNEL_ICON_SIZE - SUBSCRIBE_BUTTON_HEIGHT - SMALL_MARGIN;
-			Draw_texture(var_square_image[0], subscribe_button_color, button_x, button_y, SUBSCRIBE_BUTTON_WIDTH,
-			             SUBSCRIBE_BUTTON_HEIGHT);
-			Draw_x_centered(subscribe_button_str, button_x, x1 - SMALL_MARGIN * 2, button_y + 4, 0.5, 0.5, 0xFF000000);
+			// OpenTube: Subscribe is the inverted "select" pill, Subscribed a neutral one (same touch rectangle)
+			modern::pill(button_x, button_y, SUBSCRIBE_BUTTON_WIDTH, SUBSCRIBE_BUTTON_HEIGHT,
+			             is_subscribed ? POCKET_SURFACE : THEME_TOKEN(sel));
+			Draw_x_centered(subscribe_button_str, button_x, x1 - SMALL_MARGIN * 2, button_y + 4, 0.5, 0.5,
+			                is_subscribed ? DEFAULT_TEXT_COLOR : THEME_TOKEN(sel_ink));
 		}
 	}
 	void update_(Hid_info key) override {

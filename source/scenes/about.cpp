@@ -18,7 +18,13 @@ const std::vector<std::string> story_lines = {
     "ThirdTube stopped working",
     "then we, as the former ThirdTube",
     "now FourthTube community, took action.",
-    "Glasstube is a fork of FourthTube.",
+};
+// OpenTube r13: the display name changed; the app, its code and its credits are FourthTube's (and ThirdTube's)
+const std::vector<std::string> provenance_lines = {
+    "OpenTube is the FourthTube app with a new layout",
+    "and color themes. FourthTube continues ThirdTube.",
+    "FourthTube: github.com/erievs/FourthTube",
+    "ThirdTube: github.com/windows-server-2003/ThirdTube",
 };
 
 const std::vector<std::pair<std::string, std::vector<std::string>>> credits = {
@@ -82,10 +88,14 @@ void About_init(void) {
 	                        ->set_text("About")
 	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
 	                    (new RuleView(0, 0, 320, SMALL_MARGIN * 2)),
-	                    (new TextView(0, 0, 320, MIDDLE_FONT_INTERVAL))
-	                        ->set_text("Glasstube")
-	                        ->set_x_alignment(TextView::XAlign::CENTER)
-	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
+	                    (new CustomView(0, 0, 320, 30))->set_draw([](const CustomView &view) { // wordmark
+		                    std::string word = "OpenTube";
+		                    float h = 18, w = h * 16 / 11, tw = modern::text_w(word, MIDDLE_FONT_SIZE);
+		                    float x = (320 - (w + 8 + tw)) / 2;
+		                    modern::logo_tile(x, view.y0 + 6, h);
+		                    modern::text(word, x + w + 8, modern::text_y(view.y0 + 6, h, MIDDLE_FONT_SIZE),
+		                                 MIDDLE_FONT_SIZE, DEFAULT_TEXT_COLOR);
+	                    }),
 	                    (new TextView(0, 0, 320, DEFAULT_FONT_INTERVAL))
 	                        ->set_text("Version " + DEF_CURRENT_APP_VER)
 	                        ->set_get_text_color([]() { return LIGHT0_TEXT_COLOR; })
@@ -102,6 +112,16 @@ void About_init(void) {
 	                    (new TextView(SMALL_MARGIN * 2, 0, 320, DEFAULT_FONT_INTERVAL))
 	                        ->set_text(GITHUB_URL)
 	                        ->set_font_size(0.44, DEFAULT_FONT_INTERVAL),
+	                    (new EmptyView(0, 0, 320, SMALL_MARGIN * 2)),
+
+	                    // Provenance (rebrand) section
+	                    (new TextView(0, 0, 320, MIDDLE_FONT_INTERVAL))
+	                        ->set_text("OpenTube, FourthTube, ThirdTube")
+	                        ->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
+	                    (new RuleView(0, 0, 320, SMALL_MARGIN * 2)),
+	                    (new TextView(SMALL_MARGIN, 0, 320, DEFAULT_FONT_INTERVAL * provenance_lines.size()))
+	                        ->set_text_lines(provenance_lines)
+	                        ->set_font_size(0.46, DEFAULT_FONT_INTERVAL),
 	                    (new EmptyView(0, 0, 320, SMALL_MARGIN * 2)),
 
 	                    // Story section
@@ -169,7 +189,8 @@ void About_draw(void) {
 	thumbnail_set_active_scene(SceneType::ABOUT);
 
 	bool video_playing_bar_show = video_is_playing();
-	CONTENT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+	CONTENT_Y_HIGH = shell::content_bottom(video_playing_bar_show);
+	shell::set_top_hints({{"B", shell::tr("HINT_BACK", "Back")}, {"START", shell::tr("HINT_MENU", "Menu")}});
 	main_view->update_y_range(0, CONTENT_Y_HIGH);
 
 	if (var_need_refresh || !var_eco_mode) {
@@ -177,15 +198,14 @@ void About_draw(void) {
 		Draw_frame_ready();
 		video_draw_top_screen();
 
-		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 
 		main_view->draw();
 
 		if (video_playing_bar_show) {
 			video_draw_playing_bar();
 		}
-		draw_overlay_menu(video_playing_bar_show ? 240 - OVERLAY_MENU_ICON_SIZE - VIDEO_PLAYING_BAR_HEIGHT
-		                                         : 240 - OVERLAY_MENU_ICON_SIZE);
+		draw_overlay_menu(CONTENT_Y_HIGH);
 
 		if (Util_expl_query_show_flag()) {
 			Util_expl_draw();
@@ -207,9 +227,12 @@ void About_draw(void) {
 	} else if (Util_expl_query_show_flag()) {
 		Util_expl_main(key);
 	} else {
-		update_overlay_menu(&key);
-
-		main_view->update(key);
+		if (update_overlay_menu(&key)) { // the shell owns this frame: pending touches end without their action
+			main_view->reset_holding_status();
+			video_cancel_playing_bar_gesture();
+		} else {
+			main_view->update(key);
+		}
 
 		if (video_playing_bar_show) {
 			video_update_playing_bar(key);

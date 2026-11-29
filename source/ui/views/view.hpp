@@ -6,6 +6,7 @@
 #include "ui/draw/draw.hpp"
 #include "util/log.hpp"
 #include "variables.hpp"
+#include "ui/modern.hpp"
 
 struct View {
   private:
@@ -28,9 +29,12 @@ struct View {
 	std::function<u32(const View &)> get_background_color;
 	bool is_visible = true;
 	bool is_touchable = true;
+	double corner_radius = 0; // OpenTube r13: > 0 rounds the background, < 0 makes it a pill (radius = height / 2)
 	std::vector<std::pair<int, std::function<void(View &view)>>> on_long_holds;
 
 	const static std::function<u32(const View &)> STANDARD_BACKGROUND;
+	const static std::function<u32(const View &)> STANDARD_BUTTON_BACKGROUND;
+	static u32 blend_color(u32 from, u32 to, double ratio);
 
 	virtual View *set_on_view_released(std::function<void(View &view)> on_view_released) {
 		this->on_view_released = on_view_released;
@@ -50,6 +54,10 @@ struct View {
 	}
 	virtual View *set_is_visible(bool is_visible) {
 		this->is_visible = is_visible;
+		return this;
+	}
+	virtual View *set_corner_radius(double corner_radius) {
+		this->corner_radius = corner_radius;
 		return this;
 	}
 	virtual View *set_is_touchable(bool is_touchable) {
@@ -80,7 +88,12 @@ struct View {
 	virtual void draw_background() const {
 		u32 color = get_background_color ? get_background_color(*this) : background_color;
 		if (color >> 24) {
-			Draw_texture(var_square_image[0], color, (int)x0, (int)y0, (int)get_width(), (int)get_height());
+			if (corner_radius != 0) {
+				float h = get_height();
+				modern::round_rect(x0, y0, get_width(), h, corner_radius < 0 ? h / 2 : corner_radius, color);
+			} else {
+				Draw_texture(var_square_image[0], color, (int)x0, (int)y0, (int)get_width(), (int)get_height());
+			}
 		}
 	}
 	void draw() const {

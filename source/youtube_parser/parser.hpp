@@ -69,11 +69,21 @@ struct YouTubeVideoDetail {
 	std::string description;
 	YouTubeChannelSuccinct author;
 	bool metadata_from_android_vr = false;
+	const char *player_client = "unknown"; // literal: InnerTube player client these stream urls came from (diagnostics)
 	std::string id;
 	std::string succinct_thumbnail_url;
 	std::string audio_stream_url;
 	std::map<int, std::string> video_stream_urls; // first : video size (144p, 240p, 360p ...)
 	std::string both_stream_url;
+	// identity of the format behind each url above (SD downloads: selected representation, size estimate)
+	struct StreamFormat {
+		int itag = 0;
+		std::string mime_type;   // as served, e.g. "video/mp4; codecs=\"avc1.4d401e\""
+		int64_t content_length = 0; // 0 = unknown
+	};
+	StreamFormat audio_stream_format;
+	std::map<int, StreamFormat> video_stream_formats; // same keys as video_stream_urls
+	StreamFormat both_stream_format;
 	int duration_ms;
 	bool is_livestream;
 	enum class LivestreamType {
@@ -181,7 +191,8 @@ struct YouTubeVideoDetail {
 	void load_caption(const std::string &base_lang_id, const std::string &translation_lang_id);
 };
 // this function does not load comments; call youtube_video_page_load_more_comments() if necessary
-YouTubeVideoDetail youtube_load_video_page(std::string url);
+// record_history = false: stream (re-)resolution for an SD download, not a view (watch history untouched)
+YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history = true);
 
 struct YouTubeChannelDetail {
 	std::string id;

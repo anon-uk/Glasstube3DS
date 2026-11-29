@@ -93,10 +93,14 @@ struct BarView : public FixedSizeView {
 		if ((std::string)title != "") {
 			Draw(title, x0 + SMALL_MARGIN, y0, 0.5, 0.5, DEFAULT_TEXT_COLOR);
 		}
-		Draw_texture(var_square_image[0], DEF_DRAW_LIGHT_GRAY, bar_x0(), bar_y() - 1, bar_len(), 3);
-		Draw_texture(var_square_image[0], DEF_DRAW_WEAK_GREEN, bar_x0(), bar_y() - 1,
-		             get_x_from_value(get_value()) - bar_x0(), 3);
-		C2D_DrawCircleSolid(get_x_from_value(get_value()), bar_y(), 0, holding ? 6 : 4, DEF_DRAW_GREEN);
+		// OpenTube: rounded 4 px track, accent fill, accent knob ringed in the ground
+		modern::pill(bar_x0(), bar_y() - 2, bar_len(), 4, POCKET_SURFACE);
+		float fill = get_x_from_value(get_value()) - bar_x0();
+		if (fill > 0.5f) {
+			modern::pill(bar_x0(), bar_y() - 2, std::max(4.0f, fill), 4, POCKET_ACCENT);
+		}
+		modern::circle(get_x_from_value(get_value()), bar_y(), holding ? 8 : 7, DEFAULT_BACK_COLOR);
+		modern::circle(get_x_from_value(get_value()), bar_y(), holding ? 6 : 5, POCKET_ACCENT);
 	}
 	void update_(Hid_info key) override {
 		if (key.p_touch && key.touch_y >= bar_y() - 5 && key.touch_y <= bar_y() + 5 && key.touch_x >= bar_x0() - 5 &&

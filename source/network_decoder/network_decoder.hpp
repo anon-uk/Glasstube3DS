@@ -172,6 +172,11 @@ class NetworkDecoder {
 
 	Mutex critical_op_lock; // lock between main(ui) thread and decoder thread
 
+	// playback diagnostics: last av_read_frame() result / reinit failure per stream type
+	int last_read_result[2] = {0, 0};
+	bool last_reinit_failed[2] = {false, false};
+	playback_diag::FailureRecord last_failure;
+
 	Result_with_string init_output_buffer(bool);
 	Result_with_string init_decoder(int type);
 	Result_with_string read_packet(int type);
@@ -217,6 +222,15 @@ class NetworkDecoder {
 
 	Result_with_string init(bool request_hw_decoder); // should be called after change_ffmpeg_data()
 	void deinit();
+	// stop publishing io to other threads before its owner frees it (failed NetworkMultipleDecoder::init()).
+	// Same ordering as deinit(): ready first, then io under critical_op_lock, so a consumer holding the lock
+	// finishes before the caller frees anything. Frees nothing (the convert thread may still poll the buffers).
+	void unpublish_io() {
+		ready = false;
+		critical_op_lock.lock();
+		io = NULL;
+		critical_op_lock.unlock();
+	}
 	void clear_buffer();
 
 	NetworkDecoderFilterData filter;
@@ -253,9 +267,13 @@ class NetworkDecoder {
 		VIDEO,
 		EoF, // EOF is reserved so...
 		INTERRUPTED,
+		ERROR, // a needed stream failed (transport / http / demux); evidence in get_last_failure()
 		None
 	};
 	PacketType next_decode_type();
+	// evidence captured by next_decode_type() when it returned ERROR (before any teardown)
+	const playback_diag::FailureRecord &get_last_failure() { return last_failure; }
+	void clear_last_failure() { last_failure = playback_diag::FailureRecord(); }
 
 	enum class DecoderType {
 		HW,       // hardware decoder

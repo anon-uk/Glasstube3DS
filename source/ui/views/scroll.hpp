@@ -53,6 +53,7 @@ class ScrollView : public FixedSizeView {
 	void reset_holding_status_() override {
 		grabbed = false;
 		scrolling = false;
+		last_touch_x = last_touch_y = -1; // no release (pull-to-refresh) from a cancelled touch
 		for (auto view : views) {
 			view->reset_holding_status();
 		}

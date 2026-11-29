@@ -2,6 +2,7 @@
 #include "settings.hpp"
 #include "youtube_parser/parser.hpp"
 #include "scenes/video_player.hpp"
+#include "ui/theme.hpp"
 
 #define SETTINGS_FILE_PATH (DEF_MAIN_DIR + "settings.txt")
 
@@ -58,10 +59,13 @@ void load_settings() {
 	}
 	var_eco_mode = load_int("eco_mode", 1);
 	var_screen_off_mode = load_int("screen_off_mode", 0);
-	var_full_screen_mode = load_int("full_screen_mode", 0);
+	var_full_screen_mode = load_int("full_screen_mode", 1); // fresh installs: video-only upper screen
 	var_full_dislike_like_count = load_int("full_dislike_like_count", 0);
 	var_hide_pointer = load_int("hide_pointer", 0);
-	var_night_mode = load_int("dark_theme", 0);
+	// OpenTube r13: `theme` (glacier / slate / coral / mint) wins; else the r12d dark_theme key migrates (0 -> Glacier,
+	// 1 / missing / invalid -> Slate). theme_apply() keeps var_night_mode in sync with the chosen theme.
+	theme_apply(theme_resolve(settings.count("theme") > 0, load_string("theme", ""), settings.count("dark_theme") > 0,
+	                          load_string("dark_theme", "")));
 	var_disable_pull_to_refresh = load_int("disable_pull_to_refresh", 0);
 	var_community_image_size =
 	    std::min(COMMUNITY_IMAGE_SIZE_MAX,
@@ -112,7 +116,7 @@ void save_settings() {
 	add_int("full_screen_mode", var_full_screen_mode);
 	add_int("full_dislike_like_count", var_full_dislike_like_count);
 	add_int("hide_pointer", var_hide_pointer);
-	add_int("dark_theme", var_night_mode);
+	add_int("dark_theme", theme_legacy_dark(var_theme)); // kept for older builds / light-dark assets
 	add_int("disable_pull_to_refresh", var_disable_pull_to_refresh);
 	add_int("community_image_size", var_community_image_size);
 	add_int("autoplay_level", var_autoplay_level);
@@ -126,6 +130,7 @@ void save_settings() {
 	add_double("dpad_scroll_speed0", var_dpad_scroll_speed0);
 	add_double("dpad_scroll_speed1", var_dpad_scroll_speed1);
 	add_double("dpad_scroll_speed1_threshold", var_dpad_scroll_speed1_threshold);
+	add_str("theme", theme_key(var_theme));
 
 	Result_with_string result = Path(SETTINGS_FILE_PATH).write_file((u8 *)data.c_str(), data.size());
 	logger.info("settings/save", "write_file()..." + result.string + result.error_description, result.code);

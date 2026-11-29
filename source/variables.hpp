@@ -12,7 +12,6 @@ extern bool var_history_enabled;
 extern bool var_oauth_enabled;
 extern int var_autoplay_level;
 extern int var_loop_mode;
-extern int var_3d_mode;
 extern int var_video_quality;
 extern bool var_show_fps;
 extern bool var_full_dislike_like_count;
@@ -31,6 +30,7 @@ extern int var_days;
 extern int var_months;
 extern int var_years;
 extern int var_battery_level_raw;
+extern bool var_battery_level_exact; // r16: var_battery_level_raw is MCUHWC's percentage (false: PTMU's coarse 0..5 step)
 extern float var_afk_time;
 
 #define DPAD_SCROLL_SPEED_MIN 1.0

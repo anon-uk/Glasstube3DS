@@ -42,6 +42,7 @@ void History_init(void) {
 	logger.info("history/init", "Initializing...");
 
 	on_long_tap_dialog = new OverlayView(0, 0, 320, 240);
+	on_long_tap_dialog->set_as_sheet(true); // OpenTube r13: a bottom sheet over the list
 	on_long_tap_dialog->set_is_visible(false);
 
 	load_watch_history();
@@ -105,24 +106,19 @@ static void update_watch_history(const std::vector<HistoryVideo> &new_watch_hist
 		SuccinctVideoView *cur_view =
 		    (new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT))
 		        ->set_title_lines(i.title_lines)
-		        ->set_auxiliary_lines({i.author_name, view_count_str + " " + last_watch_time_str})
+		        ->set_auxiliary_lines({view_count_str + " " + last_watch_time_str})
+		        ->set_channel_name(i.author_name)
 		        ->set_bottom_right_overlay(i.length_text)
 		        ->set_thumbnail_url(youtube_get_video_thumbnail_url_by_id(i.id));
 
 		cur_view
-		    ->set_get_background_color([](const View &view) {
-			    int darkness = std::min<int>(0xFF, 0xD0 + 0x30 * (1 - view.touch_darkness));
-			    if (var_night_mode) {
-				    darkness = 0xFF - darkness;
-			    }
-			    return COLOR_GRAY(darkness);
-		    })
+		    ->set_get_background_color(View::STANDARD_BACKGROUND)
 		    ->set_on_view_released([i](View &view) { clicked_url = youtube_get_video_url_by_id(i.id); })
 		    ->add_on_long_hold(40, [i](View &view) {
 			    on_long_tap_dialog->recursive_delete_subviews();
 			    on_long_tap_dialog
 			        ->set_subview(
-			            (new TextView(0, 0, 180, DEFAULT_FONT_INTERVAL + SMALL_MARGIN * 2))
+			            (new TextView(0, 0, 300, 34))
 			                ->set_text((std::function<std::string()>)[]() { return LOCALIZED(REMOVE_HISTORY_ITEM); })
 			                ->set_x_alignment(TextView::XAlign::CENTER)
 			                ->set_y_alignment(TextView::YAlign::CENTER)
@@ -133,13 +129,8 @@ static void update_watch_history(const std::vector<HistoryVideo> &new_watch_hist
 				                on_long_tap_dialog->set_is_visible(false);
 				                var_need_refresh = true;
 			                })
-			                ->set_get_background_color([](const View &view) {
-				                int darkness = std::min<int>(0xFF, 0xD0 + 0x30 * (1 - view.touch_darkness));
-				                if (var_night_mode) {
-					                darkness = 0xFF - darkness;
-				                }
-				                return COLOR_GRAY(darkness);
-			                }))
+			                ->set_get_background_color(View::STANDARD_BUTTON_BACKGROUND)
+			                ->set_corner_radius(-1))
 			        ->set_on_cancel([](OverlayView &view) {
 				        main_view->reset_holding_status();
 				        view.set_is_visible(false);
@@ -151,16 +142,18 @@ static void update_watch_history(const std::vector<HistoryVideo> &new_watch_hist
 
 		video_list_view->views.push_back(cur_view);
 	}
-	constexpr int selector_width = 180;
+	constexpr int selector_width = 176;
+	constexpr int header_height = 34; // OpenTube r13: screen header with the sort pills on the right
 	main_view = (new ScrollView(0, 0, 320, 240))
 		->set_views({
-			(new HorizontalListView(0, 0, MIDDLE_FONT_INTERVAL))
+			(new HorizontalListView(0, 0, header_height))
 				->set_views({
-					(new TextView(0, 0, 320 - selector_width, MIDDLE_FONT_INTERVAL))
+					(new TextView(0, 0, 320 - selector_width, header_height))
+						->set_text_offset(4, -1)
 						->set_text((std::function<std::string()>) [] () {
 		return LOCALIZED(WATCH_HISTORY); })
 						->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL),
-					(new SelectorView(0, 0, selector_width, MIDDLE_FONT_INTERVAL, false))
+					(new SelectorView(0, 0, selector_width, header_height, false))
 						->set_texts({
 							(std::function<std::string ()>) [] () { return LOCALIZED(BY_LAST_WATCH_TIME); },
 							(std::function<std::string ()>) [] () {
@@ -169,7 +162,7 @@ static void update_watch_history(const std::vector<HistoryVideo> &new_watch_hist
 						->set_on_change([](const SelectorView &view) {
 		sort_request = cur_sort_type = view.selected_button; })
 }),
-			(new RuleView(0, 0, 320, 3)),
+			(new EmptyView(0, 0, 320, 2)),
 			video_list_view
 });
 }
@@ -181,7 +174,11 @@ void History_draw(void) {
 	thumbnail_set_active_scene(SceneType::HISTORY);
 
 	bool video_playing_bar_show = video_is_playing();
-	CONTENT_Y_HIGHT = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+	CONTENT_Y_HIGHT = shell::content_bottom(video_playing_bar_show);
+	shell::set_top_hints({{"A", shell::tr("HINT_OPEN", "Open")},
+	                      {"dud", shell::tr("HINT_BROWSE", "Browse")},
+	                      {"B", shell::tr("HINT_BACK", "Back")},
+	                      {"START", shell::tr("HINT_MENU", "Menu")}});
 	main_view->update_y_range(0, CONTENT_Y_HIGHT);
 
 	if (var_need_refresh || !var_eco_mode) {
@@ -189,16 +186,15 @@ void History_draw(void) {
 		Draw_frame_ready();
 		video_draw_top_screen();
 
-		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 
 		main_view->draw();
-		on_long_tap_dialog->draw();
 
 		if (video_playing_bar_show) {
 			video_draw_playing_bar();
 		}
-		draw_overlay_menu(video_playing_bar_show ? 240 - OVERLAY_MENU_ICON_SIZE - VIDEO_PLAYING_BAR_HEIGHT
-		                                         : 240 - OVERLAY_MENU_ICON_SIZE);
+		draw_overlay_menu(CONTENT_Y_HIGHT);
+		on_long_tap_dialog->draw(); // the remove sheet covers the nav
 
 		if (Util_expl_query_show_flag()) {
 			Util_expl_draw();
@@ -222,10 +218,15 @@ void History_draw(void) {
 	} else {
 		if (on_long_tap_dialog->is_visible) {
 			on_long_tap_dialog->update(key);
+			key.p_b = false; // B closed the sheet
 		} else {
-			update_overlay_menu(&key);
-
-			main_view->update(key);
+			if (update_overlay_menu(&key)) { // the shell owns this frame: pending touches end without their action
+				main_view->reset_holding_status();
+				video_cancel_playing_bar_gesture();
+			} else {
+				main_view->update(key);
+			}
+			cue::update(video_list_view, main_view, cue::list_top_in(main_view, video_list_view), key);
 			if (clicked_url != "") {
 				global_intent.next_scene = SceneType::VIDEO_PLAYER;
 				global_intent.arg = clicked_url;

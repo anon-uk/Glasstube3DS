@@ -3,6 +3,27 @@
 #include "view.hpp"
 #include "../ui_common.hpp"
 
+// OpenTube r13 option chips shared by SelectorView and GridSelectorView: pills on the raised surface; the selected
+// option inverts (select / select-ink), a boolean ON takes the accent, a selected boolean OFF stays neutral
+struct SelectorChip {
+	static u32 color(int id, int selected, int holding, bool is_boolean) {
+		const ThemeTokens &t = theme_cur();
+		if (id == selected) {
+			return is_boolean ? (selected == 0 ? t.tx3 : t.acc) : t.sel;
+		}
+		return id == holding ? t.pressed : t.surf2;
+	}
+	static u32 text_color(int id, int selected, bool is_boolean = false) {
+		const ThemeTokens &t = theme_cur();
+		if (id != selected) {
+			return t.tx;
+		}
+		return is_boolean ? (selected == 0 ? t.bg : t.acc_ink) : t.sel_ink;
+	}
+	static double text_y(double chip_y, double chip_height) { return chip_y + (chip_height - 20 * 0.5) / 2 - 2; }
+	static void draw(double x, double y, double w, double h, u32 color) { modern::pill(x, y, w, h, color); }
+};
+
 struct SelectorView : public FixedSizeView {
   private:
 	UI::FlexibleString<SelectorView> title;
@@ -103,19 +124,16 @@ struct SelectorView : public FixedSizeView {
 		if (has_info) {
 			double title_width = Draw_get_width(title, 0.5);
 			double info_x = x0 + SMALL_MARGIN + title_width + 5;
-			Draw("ⓘ", info_x, y0, 0.45, 0.5, 0xFFFF9030);
+			Draw("ⓘ", info_x, y0, 0.45, 0.5, THEME_TOKEN(acc_tx));
 		}
 
-		if (isBoolean_ && selected_button == 0) {
-			Draw_texture(var_square_image[0], DEF_DRAW_WEAK_RED, button_x_left(selected_button), button_y_pos(),
-			             button_x_size(), button_y_size());
-		} else {
-			Draw_texture(var_square_image[0], DEF_DRAW_WEAK_GREEN, button_x_left(selected_button), button_y_pos(),
-			             button_x_size(), button_y_size());
-		}
+		// segmented control: every option is a chip drawn exactly on its touch rectangle
 		for (int i = 0; i < button_num; i++) {
-			Draw_x_centered(button_texts[i], button_x_left(i), button_x_right(i), button_y_pos(), 0.5, 0.5,
-			                DEFAULT_TEXT_COLOR);
+			SelectorChip::draw(button_x_left(i), button_y_pos(), button_x_size(), button_y_size(),
+			                   SelectorChip::color(i, selected_button, holding_button, isBoolean_));
+			Draw_x_centered(modern::ellipsize(button_texts[i], button_x_size() - 6, 0.5), button_x_left(i),
+			                button_x_right(i), SelectorChip::text_y(button_y_pos(), button_y_size()), 0.5, 0.5,
+			                SelectorChip::text_color(i, selected_button, isBoolean_));
 		}
 	}
 	void update_(Hid_info key) override {
@@ -335,31 +353,21 @@ struct GridSelectorView : public FixedSizeView {
 		if (has_info) {
 			double title_width = Draw_get_width(title, 0.5);
 			double info_x = x0 + SMALL_MARGIN + title_width + 5;
-			Draw("ⓘ", info_x, y0, 0.45, 0.5, 0xFFFF9030);
+			Draw("ⓘ", info_x, y0, 0.45, 0.5, THEME_TOKEN(acc_tx));
 		}
 
-		auto pos = get_row_col_from_index(selected_button);
-		int r = pos.first;
-		int c = pos.second;
-
-		if (r != -1) {
-			if (isBoolean_ && selected_button == 0) {
-				Draw_texture(var_square_image[0], DEF_DRAW_WEAK_RED, button_x_left(r, c), button_y_pos(r),
-				             button_x_size(r), button_y_size());
-			} else {
-				Draw_texture(var_square_image[0], DEF_DRAW_WEAK_GREEN, button_x_left(r, c), button_y_pos(r),
-				             button_x_size(r), button_y_size());
-			}
-		}
-
+		// segmented control: every option is a chip drawn exactly on its touch rectangle
 		int global_idx = 0;
 		int rows = get_num_rows();
 		for (int i = 0; i < rows; i++) {
 			int items = get_items_in_row(i);
 			for (int j = 0; j < items; j++) {
 				if (global_idx < button_num) {
+					SelectorChip::draw(button_x_left(i, j), button_y_pos(i), button_x_size(i), button_y_size(),
+					                   SelectorChip::color(global_idx, selected_button, holding_button, isBoolean_));
 					Draw_x_centered(button_texts[global_idx], button_x_left(i, j), button_x_right(i, j),
-					                button_y_pos(i), 0.5, 0.5, DEFAULT_TEXT_COLOR);
+					                SelectorChip::text_y(button_y_pos(i), button_y_size()), 0.5, 0.5,
+					                SelectorChip::text_color(global_idx, selected_button, isBoolean_));
 					global_idx++;
 				}
 			}

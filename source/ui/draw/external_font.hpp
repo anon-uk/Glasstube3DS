@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#define FONT_BLOCK_NUM 50
+#define FONT_BLOCK_NUM 51
 #define SYSTEM_FONT_NUM 4
 
 void Extfont_init(void);

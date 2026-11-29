@@ -14,16 +14,16 @@ struct Tab2View : public FixedWidthView {
 	virtual ~Tab2View() {}
 
 	std::vector<View *> views;
-	double tab_selector_height = 20;
-	double tab_selector_selected_line_height = 3;
-	double tab_font_size = 0.5;
+	double tab_selector_height = 30; // OpenTube r13: segmented control (26 px track)
+	double tab_selector_selected_line_height = 2;
+	double tab_font_size = modern::T_META;
 	int selected_tab = 0;
 	int tab_holding = -1;
 	bool lr_tab_switch_enabled = true;
 
 	int get_tab_num() const { return std::min(tab_texts.size(), views.size()); }
-	float tab_width() const { return (x1 - x0) / get_tab_num(); }
-	float tab_pos_x(int tab) const { return x0 + (x1 - x0) * tab / get_tab_num(); }
+	float tab_width() const { return (x1 - x0 - 20) / get_tab_num(); }
+	float tab_pos_x(int tab) const { return x0 + 10 + (x1 - x0 - 20) * tab / get_tab_num(); }
 
 	template <class T> Tab2View *set_tab_texts(const std::vector<T> &tab_texts) {
 		this->tab_texts = decltype(this->tab_texts)(tab_texts.begin(), tab_texts.end());
@@ -39,7 +39,7 @@ struct Tab2View : public FixedWidthView {
 		return this;
 	}
 	Tab2View *set_tab_font_size(double tab_font_size) {
-		this->tab_font_size = tab_font_size;
+		(void)tab_font_size; // r13: one label size for every selector
 		return this;
 	}
 	void on_scroll() override {
@@ -48,7 +48,9 @@ struct Tab2View : public FixedWidthView {
 	}
 	void reset_holding_status_() override {
 		tab_holding = -1;
-		views[selected_tab]->reset_holding_status();
+		for (auto view : views) {
+			view->reset_holding_status();
+		}
 	}
 	void recursive_delete_subviews() override {
 		for (auto view : views) {
@@ -67,19 +69,20 @@ struct Tab2View : public FixedWidthView {
 
 		views[selected_tab]->draw(x0, y0 + tab_selector_height);
 
-		Draw_texture(var_square_image[0], LIGHT1_BACK_COLOR, x0, y0, x1 - x0, tab_selector_height);
-		Draw_texture(var_square_image[0], LIGHT2_BACK_COLOR, tab_pos_x(selected_tab), y0, tab_width(),
-		             tab_selector_height);
-		Draw_texture(var_square_image[0], LIGHT3_BACK_COLOR, tab_pos_x(selected_tab), y0, tab_width(),
-		             tab_selector_selected_line_height);
+		// OpenTube segmented control: surface track with hairline, active segment raised
+		const ThemeTokens &t = theme_cur();
+		modern::rect(x0, y0, x1 - x0, tab_selector_height, DEFAULT_BACK_COLOR);
+		float ty = y0 + (tab_selector_height - 26) / 2;
+		modern::pill(x0 + 10, ty, x1 - x0 - 20, 26, t.line);
+		modern::pill(x0 + 11, ty + 1, x1 - x0 - 22, 24, t.surf);
 		for (int i = 0; i < tab_num; i++) {
-			float y = y0 + (tab_selector_height - Draw_get_height(tab_texts[i], tab_font_size)) / 2;
-			if (i == selected_tab) {
-				y -= 2;
-			} else {
-				y -= 3;
+			bool on = i == selected_tab;
+			if (on || i == tab_holding) {
+				modern::pill(tab_pos_x(i) + 2, ty + 2, tab_width() - 4, 22, on ? t.surf2 : t.pressed);
 			}
-			Draw_x_centered(tab_texts[i], tab_pos_x(i), tab_pos_x(i + 1), y, tab_font_size, tab_font_size, DEFAULT_TEXT_COLOR);
+			std::string label = modern::ellipsize(tab_texts[i], tab_width() - 8, tab_font_size);
+			modern::text_center(label, tab_pos_x(i), tab_pos_x(i + 1), modern::text_y(ty, 26, tab_font_size),
+			                    tab_font_size, on ? t.tx : t.tx2);
 		}
 	}
 	void update_(Hid_info key) override {
@@ -101,7 +104,7 @@ struct Tab2View : public FixedWidthView {
 		}
 		int tab_holded = -1;
 		if (key.touch_y >= y0 && key.touch_y < y0 + tab_selector_height) {
-			tab_holded = std::max(0, std::min<int>(get_tab_num() - 1, (key.touch_x - x0) * get_tab_num() / (x1 - x0)));
+			tab_holded = std::max(0, std::min<int>(get_tab_num() - 1, (key.touch_x - x0 - 10) * get_tab_num() / (x1 - x0 - 20)));
 		}
 
 		if (key.p_touch) {

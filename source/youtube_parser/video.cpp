@@ -69,17 +69,31 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 		} else {
 		} // ???
 	}
+	auto format_of = [](RJson format) {
+		YouTubeVideoDetail::StreamFormat res;
+		res.itag = format["itag"].int_value();
+		res.mime_type = format["mimeType"].string_value();
+		std::string length = format["contentLength"].string_value();
+		res.content_length = length.size() && isdigit((unsigned char)length[0]) ? strtoll(length.c_str(), NULL, 10) : 0;
+		if (res.content_length <= 0) {
+			res.content_length = std::max<int64_t>(0, extract_stream_length(format["url"].string_value()));
+		}
+		return res;
+	};
 	// audio
 	{
 		res.audio_stream_url = "";
+		res.audio_stream_format = YouTubeVideoDetail::StreamFormat();
 		for (auto i : audio_formats) {
 			if (i["itag"].int_value() == 140) {
 				res.audio_stream_url = i["url"].string_value();
+				res.audio_stream_format = format_of(i);
 			}
 		}
 
 		if (res.audio_stream_url == "" && audio_formats.size()) {
 			res.audio_stream_url = audio_formats[0]["url"].string_value();
+			res.audio_stream_format = format_of(audio_formats[0]);
 		}
 	}
 	// video
@@ -101,12 +115,14 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 			// Store the stream URL by resolution
 			if (resolution > 0) {
 				res.video_stream_urls[resolution] = url;
+				res.video_stream_formats[resolution] = format_of(i);
 			}
 		}
 		// both_stream_url : search for itag 18
 		for (auto i : video_formats) {
 			if (i["itag"].int_value() == 18) {
 				res.both_stream_url = i["url"].string_value();
+				res.both_stream_format = format_of(i);
 				break;
 			}
 		}
@@ -529,7 +545,7 @@ static std::string extractVisitorData() {
 	}
 }
 
-YouTubeVideoDetail youtube_load_video_page(std::string url) {
+YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history) {
 	YouTubeVideoDetail res;
 
 	res.id = youtube_get_video_id_by_url(url);
@@ -547,23 +563,28 @@ YouTubeVideoDetail youtube_load_video_page(std::string url) {
 	bool use_android_vr = OAuth::is_authenticated();
 
 	if (use_android_vr) {
+		res.player_client = "ANDROID_VR_OAUTH";
 		video_content =
 		    R"({"videoId": "%0", %1"context": {"client": {"hl": "%2","gl": "%3","clientName": "ANDROID_VR","clientVersion": "1.65.10","deviceMake": "Oculus","deviceModel": "Quest 3","androidSdkVersion": "34","osName": "Android","osVersion": "14","visitorData": "%4"}}, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": "0"}}, "contentCheckOk": true, "racyCheckOk": true})";
 	} else if (var_player_response == 0) {
+		res.player_client = "ANDROID_IOSUA";
 		// This makes no sense, I know. But InnerTube is completely okay with it, so let's use it.
 		video_content =
 		    R"({"videoId": "%0", %1"context": {"client": {"hl": "%2","gl": "%3","clientName": "ANDROID","clientVersion": "20.10.38","deviceMake": "Apple","deviceModel": "iPhone9,1","osName": "iPhone","userAgent": "com.google.ios.youtube/19.01.1 (iPhone9,1; U; CPU iOS 15_0_0 like Mac OS X;)\"","osVersion": "15.0.0.19A346", "visitorData": "%4"}}, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": "0"}}})";
 	} else if (var_player_response == 1) {
 		// For testing. By default, Android is used.
+		res.player_client = "ANDROID_VR";
 		video_content =
 		    R"({"videoId": "%0", %1"context": {"client": {"hl": "%2","gl": "%3","clientName": "ANDROID_VR","clientVersion": "1.65.10","deviceMake": "Oculus","deviceModel": "Quest 3","androidSdkVersion": "34","osName": "Android", "userAgent": "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip\"","osVersion": "12L", "visitorData": "%4"}}, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": "0"}}})";
 	} else if (var_player_response == 2) {
 		// Unused client in InnerTube. Has some similar quirks to Android VR and iOS, but might still be useful.
+		res.player_client = "VISIONOS";
 		// Yes, we identify as an iPhone in some places. This is intentional and it works. Don't ask why.
 		video_content =
 		    R"({"videoId": "%0", %1"context": {"client": {"hl": "%2","gl": "%3","clientName": "VISIONOS","clientVersion": "0.1","deviceMake": "Apple","deviceModel": "iPhone16,2","osName": "iPhone","userAgent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)\"","osVersion": "2.2.22N842", "visitorData": "%4"}}, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": "0"}}})";
 	} else {
 		// User messed with something. Fix that.
+		res.player_client = "ANDROID_IOSUA_FALLBACK";
 		logger.error("appdata", "Invalid value for player_response has been set. Falling back to 0 (Android)!");
 		video_content =
 		    R"({"videoId": "%0", %1"context": {"client": {"hl": "%2","gl": "%3","clientName": "ANDROID","clientVersion": "20.10.38","deviceMake": "Apple","deviceModel": "iPhone9,1","osName": "iPhone","userAgent": "com.google.ios.youtube/19.01.1 (iPhone9,1; U; CPU iOS 15_0_0 like Mac OS X;)\"","osVersion": "15.0.0.19A346", "visitorData": "%4"}}, "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": "0"}}})";
@@ -663,7 +684,10 @@ YouTubeVideoDetail youtube_load_video_page(std::string url) {
 				fallback_data.push_back('\0');
 				parse_json_destructive(
 				    (char *)&fallback_data[0],
-				    [&](Document &json_root, RJson data) { extract_player_data(json_root, data, res); },
+				    [&](Document &json_root, RJson data) {
+					    extract_player_data(json_root, data, res);
+					    res.player_client = "ANDROID_IOSUA_AFTER_VR_UNPLAYABLE";
+				    },
 				    [&](const std::string &error) { debug_error("[v-fallback] " + error); });
 			} else {
 				debug_error("[v-fallback] Network request failed");
@@ -674,7 +698,7 @@ YouTubeVideoDetail youtube_load_video_page(std::string url) {
 	if (res.id != "") {
 		res.succinct_thumbnail_url = youtube_get_video_thumbnail_url_by_id(res.id);
 	}
-	if (res.title != "" && res.id != "") {
+	if (record_history && res.title != "" && res.id != "") {
 		HistoryVideo video;
 		video.id = res.id;
 		video.title = res.title;

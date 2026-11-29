@@ -15,9 +15,10 @@
 #include "network_decoder/network_io.hpp"
 #include "util/async_task.hpp"
 
-#define SEARCH_BOX_MARGIN 4
+#define SEARCH_BOX_MARGIN 5 // OpenTube r13: 22 px pills in the 32 px chip row
 
-#define URL_BUTTON_WIDTH 60
+#define URL_BUTTON_WIDTH 56
+#define SEARCH_ICON_SPACE 14 // magnifier drawn at the left of the search field
 
 #define MAX_THUMBNAIL_LOAD_REQUEST 12
 
@@ -95,7 +96,7 @@ std::string clicked_url;
 TextView *toast_view = (new TextView((320 - 150) / 2, 190, 150, DEFAULT_FONT_INTERVAL + SMALL_MARGIN));
 int toast_view_visible_frames_left = 0;
 
-const int RESULT_Y_LOW = 25;
+const int RESULT_Y_LOW = 32;
 int RESULT_Y_HIGH = 240; // changes according to whether the video playing bar is drawn or not
 
 VerticalListView *main_view;
@@ -113,6 +114,13 @@ View *result_bottom_view = new EmptyView(0, 0, 320, 0);
 }; // namespace Search
 using namespace Search;
 
+// OpenTube search field: raised pill with a drawn magnifier (no glyph dependency)
+static void draw_search_field(View &view) {
+	float w = view.get_width(), h = view.get_height();
+	modern::pill(view.x0, view.y0, w, h, view.touch_darkness > 0 ? POCKET_PRESSED : POCKET_SURFACE);
+	modern::icon(modern::Icon::SEARCH, view.x0 + 12, view.y0 + h / 2, 13, LIGHT0_TEXT_COLOR);
+}
+
 TextView *Search_get_toast_view() { return toast_view; }
 View *Search_get_search_bar_view() { return top_bar_view; }
 
@@ -123,11 +131,12 @@ void Search_init(void) {
 	logger.info("search/init", "Initializing...");
 	Result_with_string result;
 
-	search_box_view = (new TextView(0, SEARCH_BOX_MARGIN, 320 - SEARCH_BOX_MARGIN * 3 - URL_BUTTON_WIDTH,
-	                                RESULT_Y_LOW - SEARCH_BOX_MARGIN * 2 - 1));
-	search_box_view->set_text_offset(0, -1);
+	search_box_view = (new TextView(0, SEARCH_BOX_MARGIN, 320 - 8 * 2 - SEARCH_BOX_MARGIN - URL_BUTTON_WIDTH,
+	                                RESULT_Y_LOW - SEARCH_BOX_MARGIN * 2));
+	search_box_view->set_text_offset(SEARCH_ICON_SPACE + 6, -1);
 	search_box_view->set_text((std::function<std::string()>)[]() { return LOCALIZED(SEARCH_HINT); });
-	search_box_view->set_get_background_color([](const View &) { return LIGHT0_BACK_COLOR; });
+	search_box_view->set_get_background_color([](const View &) { return 0u; }); // painted by draw_search_field
+	search_box_view->set_on_drawn(draw_search_field);
 	search_box_view->set_get_text_color([]() { return LIGHT1_TEXT_COLOR; });
 	search_box_view->set_on_view_released([](View &) {
 		if (Search_show_search_keyboard()) {
@@ -135,11 +144,13 @@ void Search_init(void) {
 		}
 	});
 
-	url_button_view = (new TextView(0, SEARCH_BOX_MARGIN, URL_BUTTON_WIDTH, RESULT_Y_LOW - SEARCH_BOX_MARGIN * 2 - 1));
+	url_button_view = (new TextView(0, SEARCH_BOX_MARGIN, URL_BUTTON_WIDTH, RESULT_Y_LOW - SEARCH_BOX_MARGIN * 2));
 	url_button_view->set_text_offset(0, -1);
 	url_button_view->set_x_alignment(TextView::XAlign::CENTER);
 	url_button_view->set_text((std::function<std::string()>)[]() { return LOCALIZED(URL); });
-	url_button_view->set_get_background_color([](const View &) { return LIGHT1_BACK_COLOR; });
+	url_button_view->set_get_background_color(View::STANDARD_BUTTON_BACKGROUND);
+	url_button_view->set_corner_radius(-1);
+	url_button_view->set_get_text_color([]() { return LIGHT0_TEXT_COLOR; });
 	url_button_view->set_on_view_released([](View &) {
 		if (Search_show_url_input_keyboard()) {
 			global_intent.next_scene = SceneType::SEARCH;
@@ -149,17 +160,15 @@ void Search_init(void) {
 	toast_view->set_is_visible(false);
 	toast_view->set_x_alignment(TextView::XAlign::CENTER);
 	toast_view->set_text_offset(0, -1);
-	toast_view->set_get_background_color([](const View &) { return 0x50000000; });
-	toast_view->set_get_text_color([]() { return (u32)-1; });
+	toast_view->set_get_background_color([](const View &) { return POCKET_PRESSED; });
+	toast_view->set_corner_radius(-1);
+	toast_view->set_get_text_color([]() { return DEFAULT_TEXT_COLOR; });
 
-	top_bar_view->set_views({(new HorizontalListView(0, 0, RESULT_Y_LOW - 1))
-	                             ->set_views({new EmptyView(0, 0, SEARCH_BOX_MARGIN, RESULT_Y_LOW - 1), search_box_view,
-	                                          new EmptyView(0, 0, SEARCH_BOX_MARGIN, RESULT_Y_LOW - 1), url_button_view,
-	                                          new EmptyView(0, 0, SEARCH_BOX_MARGIN, RESULT_Y_LOW - 1)})
-	                             ->set_get_background_color([](const View &) { return DEFAULT_BACK_COLOR; }),
-	                         (new RuleView(0, 0, 320, 1))
-	                             ->set_get_color([]() { return 0xFF000000; }) // always black
-	                             ->set_margin(0)});
+	top_bar_view->set_views({(new HorizontalListView(0, 0, RESULT_Y_LOW))
+	                             ->set_views({new EmptyView(0, 0, 8, RESULT_Y_LOW), search_box_view,
+	                                          new EmptyView(0, 0, SEARCH_BOX_MARGIN, RESULT_Y_LOW), url_button_view,
+	                                          new EmptyView(0, 0, 8, RESULT_Y_LOW)})
+	                             ->set_get_background_color([](const View &) { return DEFAULT_BACK_COLOR; })});
 
 	result_view =
 	    (new ScrollView(0, 0, 320, RESULT_Y_HIGH - RESULT_Y_LOW))->set_views({result_list_view, result_bottom_view});
@@ -246,8 +255,9 @@ static View *result_item_to_view(const YouTubeSuccinctItem &item) {
 		res_view = cur_view;
 	} else {
 		SuccinctVideoView *cur_view = new SuccinctVideoView(0, 0, 320, VIDEO_LIST_THUMBNAIL_HEIGHT);
-		cur_view->set_title_lines(truncate_str(item.get_name(), 320 - (VIDEO_LIST_THUMBNAIL_WIDTH + 3), 2, 0.5, 0.5));
+		cur_view->set_title_lines({item.get_name()}); // the row wraps it to its own width
 		if (item.type == YouTubeSuccinctItem::VIDEO) {
+			cur_view->set_channel_name(item.video.author);
 			cur_view->set_auxiliary_lines({item.video.views_str, item.video.publish_date});
 			cur_view->set_bottom_right_overlay(item.video.duration_text);
 		} else if (item.type == YouTubeSuccinctItem::PLAYLIST) {
@@ -406,7 +416,7 @@ bool Search_show_search_keyboard() {
 		if (button_pressed == SWKBD_BUTTON_RIGHT) {
 			cur_search_word = search_word;
 			// Truncate text to fit in search box and display
-			double search_box_width = 320 - SEARCH_BOX_MARGIN * 3 - URL_BUTTON_WIDTH;
+			double search_box_width = 320 - 8 * 2 - SEARCH_BOX_MARGIN - URL_BUTTON_WIDTH - SEARCH_ICON_SPACE - 6;
 			std::string display_text = truncate_search_text_for_display(search_word, search_box_width, 0.5);
 			search_box_view->set_text(display_text);
 			search_box_view->set_get_text_color([]() { return DEFAULT_TEXT_COLOR; });
@@ -466,8 +476,16 @@ void Search_draw(void) {
 	thumbnail_set_active_scene(SceneType::SEARCH);
 
 	bool video_playing_bar_show = video_is_playing();
-	RESULT_Y_HIGH = video_playing_bar_show ? 240 - VIDEO_PLAYING_BAR_HEIGHT : 240;
+	RESULT_Y_HIGH = shell::content_bottom(video_playing_bar_show);
 	result_view->update_y_range(0, RESULT_Y_HIGH - RESULT_Y_LOW);
+	toast_view->y0 = RESULT_Y_HIGH - toast_view->get_height() - 6, toast_view->y1 = RESULT_Y_HIGH - 6;
+	resource_lock.lock();
+	bool has_results = !result_list_view->views.empty();
+	resource_lock.unlock();
+	shell::set_top_hints({{"X", shell::tr("GOTO_SEARCH", "Search")},
+	                      {"A", has_results ? shell::tr("HINT_OPEN", "Open") : shell::tr("GOTO_SEARCH", "Search")},
+	                      {"dud", shell::tr("HINT_BROWSE", "Browse")},
+	                      {"START", shell::tr("HINT_MENU", "Menu")}});
 
 	if (toast_view_visible_frames_left > 0) {
 		toast_view_visible_frames_left--;
@@ -480,7 +498,7 @@ void Search_draw(void) {
 		Draw_frame_ready();
 		video_draw_top_screen();
 
-		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 
 		// (!) : I don't know how to draw textures truncated, so I will just fill the margin with white again
 		resource_lock.lock();
@@ -493,8 +511,7 @@ void Search_draw(void) {
 		if (video_playing_bar_show) {
 			video_draw_playing_bar();
 		}
-		draw_overlay_menu(video_playing_bar_show ? 240 - OVERLAY_MENU_ICON_SIZE - VIDEO_PLAYING_BAR_HEIGHT
-		                                         : 240 - OVERLAY_MENU_ICON_SIZE);
+		draw_overlay_menu(RESULT_Y_HIGH);
 
 		if (Util_expl_query_show_flag()) {
 			Util_expl_draw();
@@ -516,10 +533,18 @@ void Search_draw(void) {
 	} else if (Util_expl_query_show_flag()) {
 		Util_expl_main(key);
 	} else {
-		update_overlay_menu(&key);
+		bool taken = update_overlay_menu(&key);
 
 		resource_lock.lock();
-		main_view->update(key);
+		if (taken) { // the shell owns this frame: a held result / mini-player touch ends without its action
+			main_view->reset_holding_status();
+			video_cancel_playing_bar_gesture();
+		} else {
+			main_view->update(key);
+		}
+		// cue: D-pad selects, A opens the cued result (with no results A still opens the keyboard); X = keyboard
+		bool results = !result_list_view->views.empty();
+		cue::update(result_list_view, result_view, 0, key, results);
 		if (clicked_url != "") {
 			global_intent.next_scene = clicked_is_channel ? SceneType::CHANNEL : SceneType::VIDEO_PLAYER;
 			global_intent.arg = clicked_url;
@@ -531,7 +556,7 @@ void Search_draw(void) {
 			video_update_playing_bar(key);
 		}
 
-		if (key.p_a) {
+		if (key.p_x || (key.p_a && !results)) {
 			Search_show_search_keyboard();
 		}
 

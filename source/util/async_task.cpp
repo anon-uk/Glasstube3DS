@@ -1,5 +1,6 @@
 #include "async_task.hpp"
 #include "headers.hpp"
+#include "util/freeze_diag.hpp"
 #include <deque>
 #include <utility>
 
@@ -41,6 +42,7 @@ static bool should_be_running = true;
 void async_task_thread_exit_request() { should_be_running = false; }
 void async_task_thread_func(void *arg) {
 	(void)arg;
+	freeze_diag::register_thread(freeze_diag::ASYNC);
 
 	while (should_be_running) {
 		AsyncTaskFuncType func = NULL;
@@ -54,7 +56,9 @@ void async_task_thread_func(void *arg) {
 		resource_lock.unlock();
 
 		if (func) {
+			freeze_diag::phase("async:task");
 			func(arg);
+			freeze_diag::phase("async:idle");
 
 			resource_lock.lock();
 			task_queue.pop_front();

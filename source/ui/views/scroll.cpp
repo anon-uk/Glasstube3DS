@@ -161,12 +161,12 @@ void ScrollView::draw_slider_bar() const {
 	if (content_height > displayed_height) {
 		float bar_len = displayed_height * displayed_height / content_height;
 		float bar_pos = (float)offset / content_height * displayed_height;
-		Draw_texture(var_square_image[0], DEF_DRAW_GRAY, x1 - 3, y0 + bar_pos, 3, bar_len);
+		Draw_texture(var_square_image[0], LIGHT1_TEXT_COLOR, x1 - 3, y0 + bar_pos, 3, bar_len);
 	}
 
 	if (pull_to_refresh_enabled && pull_refresh_loading) {
 		u32 indicator_alpha = 200;
-		u32 final_color = (indicator_alpha << 24) | DEF_DRAW_WEAK_GREEN;
+		u32 accent_rgb = POCKET_ACCENT & 0x00FFFFFF;
 
 		float center_x = x0 + (x1 - x0) / 2;
 		float center_y = y0 + 20;
@@ -183,7 +183,7 @@ void ScrollView::draw_slider_bar() const {
 			float seg_y = center_y + sin(angle) * radius;
 
 			u32 seg_alpha = (u32)((indicator_alpha * (segments - i % 4)) / segments);
-			u32 seg_color = (seg_alpha << 24) | DEF_DRAW_WEAK_GREEN;
+			u32 seg_color = (seg_alpha << 24) | accent_rgb;
 
 			Draw_texture(var_square_image[0], seg_color, seg_x - 1.5f, seg_y - 1.5f, 3, 3);
 		}

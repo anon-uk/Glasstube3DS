@@ -46,6 +46,9 @@ class NetworkMultipleDecoder {
 
 	void check_filter_update();
 	void recalc_buffered_head();
+	Result_with_string publish_first_fragment(Result_with_string result, NetworkDecoderFFmpegIOData &tmp_ffmpeg_data,
+	                                          int fragment_id, const std::vector<NetworkStream *> &streams,
+	                                          bool request_hw_decoder);
 
   public:
 	volatile bool &hw_decoder_enabled = decoder.hw_decoder_enabled;
@@ -82,6 +85,10 @@ class NetworkMultipleDecoder {
 	                        int fragment_len, bool adjust_timestamp, bool request_hw_decoder);
 	Result_with_string init(std::string both_url, NetworkStreamDownloader &downloader, int fragment_len,
 	                        bool adjust_timestamp, bool request_hw_decoder);
+	// offline playback of an SD download: streams from NetworkStream::open_local() (audio == video for one muxed
+	// file). Takes ownership of the streams in every case (added to `downloader`, quit on failure).
+	Result_with_string init_local(NetworkStream *video_stream, NetworkStream *audio_stream,
+	                              NetworkStreamDownloader &downloader, bool request_hw_decoder);
 
 	void livestream_initer_thread_func();
 	void request_thread_exit() { initer_exit_request = true; }
@@ -97,6 +104,14 @@ class NetworkMultipleDecoder {
 
 	size_t get_raw_buffer_num() { return decoder.get_raw_buffer_num(); }
 	size_t get_raw_buffer_num_max() { return decoder.get_raw_buffer_num_max(); }
+
+	bool get_is_livestream() const { return is_livestream; }
+	// set when a livestream fragment failed and playback moved on; the decode thread consumes it
+	volatile bool live_failure_pending = false;
+	// evidence captured when next_decode_type() returned ERROR (VOD) or, for livestreams,
+	// when a fragment failed and playback moved on (diagnostic only)
+	const playback_diag::FailureRecord &get_last_failure() { return decoder.get_last_failure(); }
+	void clear_last_failure() { decoder.clear_last_failure(); }
 
 	double get_duration() {
 		return duration_first_fragment + (fragment_len != -1 ? std::min(seq_num - 1, (int)seq_head) * fragment_len : 0);

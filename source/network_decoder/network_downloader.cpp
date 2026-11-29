@@ -1,6 +1,7 @@
 #include "headers.hpp"
 #include "network_downloader.hpp"
 #include "network_io.hpp"
+#include "util/freeze_diag.hpp"
 
 #define MAX_CACHE_BLOCKS                                                                                               \
 	(var_is_new3ds ? NetworkStream::NEW3DS_MAX_CACHE_BLOCKS : NetworkStream::OLD3DS_MAX_CACHE_BLOCKS)
@@ -9,7 +10,41 @@
 // NetworkStream implementation
 // --------------------------------
 
+NetworkStream *NetworkStream::open_local(const std::string &path, u64 expected_len, std::string *error) {
+	FILE *fp = fopen(path.c_str(), "rb");
+	if (!fp) {
+		*error = "cannot open the downloaded file (missing?)";
+		return NULL;
+	}
+	long size = -1;
+	if (fseek(fp, 0, SEEK_END) == 0) {
+		size = ftell(fp);
+	}
+	if (size <= 0 || (u64)size != expected_len || fseek(fp, 0, SEEK_SET) != 0) {
+		fclose(fp);
+		*error = "downloaded file has " + std::to_string(size) + " of " + std::to_string(expected_len) + " bytes";
+		return NULL;
+	}
+	NetworkStream *stream = new NetworkStream("", (int64_t)size, false, NULL);
+	stream->local = true;
+	stream->local_file = fp;
+	stream->ready = true;
+	return stream;
+}
+void NetworkStream::close_local() {
+	downloaded_data_lock.lock();
+	if (local_file) {
+		fclose(local_file);
+		local_file = NULL;
+	}
+	downloaded_data_lock.unlock();
+}
+NetworkStream::~NetworkStream() { close_local(); }
+
 bool NetworkStream::is_data_available(u64 start, u64 size) {
+	if (local) {
+		return !error && local_file && start + size <= len;
+	}
 	if (!ready) {
 		return false;
 	}
@@ -37,6 +72,22 @@ std::vector<u8> NetworkStream::get_data(u64 start, u64 size) {
 	}
 	if (!size) {
 		return {};
+	}
+	if (local) {
+		std::vector<u8> res(size);
+		size_t read_size = 0;
+		downloaded_data_lock.lock();
+		if (local_file && start + size <= len && fseek(local_file, (long)start, SEEK_SET) == 0) {
+			read_size = fread(&res[0], 1, size, local_file);
+		}
+		downloaded_data_lock.unlock();
+		if (read_size != size) { // SD removed / file damaged: a bounded local error, never a network retry
+			evidence.note_failure(playback_diag::Cause::STREAM_DEAD, 0, start, start + size - 1, size, read_size,
+			                      read_head, len, "local file read failed");
+			error = true;
+		}
+		res.resize(read_size);
+		return res;
 	}
 	u64 end = start + size - 1;
 	u64 start_block = start / BLOCK_SIZE;
@@ -74,12 +125,18 @@ void NetworkStream::set_data(u64 block, std::vector<u8> data) {
 	downloaded_data_lock.unlock();
 }
 double NetworkStream::get_download_percentage() {
+	if (local) {
+		return 100;
+	}
 	downloaded_data_lock.lock();
 	double res = (double)downloaded_data.size() * BLOCK_SIZE / len * 100;
 	downloaded_data_lock.unlock();
 	return res;
 }
 std::vector<double> NetworkStream::get_buffering_progress_bar(int res_len) {
+	if (local) {
+		return std::vector<double>(res_len, error ? 0.0 : 100.0);
+	}
 	downloaded_data_lock.lock();
 	std::vector<double> res(res_len);
 	auto itr = downloaded_data.begin();
@@ -183,6 +240,9 @@ void NetworkStreamDownloader::downloader_thread() {
 			if (streams[i]->error) {
 				continue;
 			}
+			if (streams[i]->local) {
+				continue; // offline playback: served from the SD file, never downloaded
+			}
 			if (streams[i]->suspend_request) {
 				continue;
 			}
@@ -273,6 +333,10 @@ void NetworkStreamDownloader::downloader_thread() {
 				}
 			} else {
 				logger.error("net/dl", "failed accessing : " + result.error);
+				cur_stream->evidence.note_failure(result.fail ? playback_diag::Cause::TRANSPORT
+				                                              : playback_diag::Cause::HTTP_STATUS,
+				                                  result.status_code, 0, 0, 0, result.data.size(),
+				                                  cur_stream->read_head, cur_stream->len, result.error);
 				cur_stream->error = true;
 				switch (result.status_code) {
 				// these codes are returned when trying to read beyond the end of the livestream
@@ -294,6 +358,9 @@ void NetworkStreamDownloader::downloader_thread() {
 				}
 				if (block_reading == cur_stream->block_num) { // something unexpected happened
 					logger.error(LOG_THREAD_STR, "unexpected error (trying to read beyond the end of the stream)");
+					cur_stream->evidence.note_failure(playback_diag::Cause::READ_BEYOND_END, 0,
+					                                  block_reading * BLOCK_SIZE, 0, 0, 0, cur_stream->read_head,
+					                                  cur_stream->len, "read beyond end");
 					cur_stream->error = true;
 					continue;
 				}
@@ -338,12 +405,36 @@ void NetworkStreamDownloader::downloader_thread() {
 						             "no slash in Content-Range response header : " + content_range_str);
 					}
 					if (!ok) {
+						cur_stream->evidence.note_failure(playback_diag::Cause::LENGTH_UNKNOWN, result.status_code,
+						                                  start, end - 1, expected_len, result.data.size(),
+						                                  cur_stream->read_head, cur_stream->len,
+						                                  "content-range unparsable");
 						cur_stream->error = true;
+					}
+				} else if (!cur_stream->content_length_checked) {
+					// diagnostic evidence: does the server's total length agree with the `clen` we were given?
+					auto content_range_str = result.get_header("Content-Range");
+					const char *slash = strchr(content_range_str.c_str(), '/');
+					if (slash) {
+						char *end_ptr;
+						u64 total = strtoull(slash + 1, &end_ptr, 10);
+						if (!*end_ptr && total) {
+							cur_stream->content_length_checked = true;
+							if (total != cur_stream->len) {
+								cur_stream->evidence.note_length_mismatch(total);
+								logger.error(LOG_THREAD_STR, "length mismatch : clen " +
+								                                 std::to_string(cur_stream->len) +
+								                                 " vs Content-Range " + std::to_string(total));
+							}
+						}
 					}
 				}
 				if (cur_stream->ready && result.data.size() != expected_len) {
 					logger.error(LOG_THREAD_STR, "size discrepancy : " + std::to_string(expected_len) + " -> " +
 					                                 std::to_string(result.data.size()));
+					cur_stream->evidence.note_failure(playback_diag::Cause::SIZE_MISMATCH, result.status_code, start,
+					                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
+					                                  cur_stream->len, "size discrepancy");
 					if (cur_stream->retry_cnt_left) {
 						cur_stream->retry_cnt_left--;
 					} else {
@@ -356,9 +447,14 @@ void NetworkStreamDownloader::downloader_thread() {
 				cur_stream->ready = true;
 			} else if (!result.fail) {
 				logger.error("net/dl", "stream returned: " + std::to_string(result.status_code));
+				cur_stream->evidence.note_failure(playback_diag::Cause::HTTP_STATUS, result.status_code, start,
+				                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
+				                                  cur_stream->len, "");
 				cur_stream->error = true;
 			} else {
 				logger.error("net/dl", "access failed : " + result.error);
+				cur_stream->evidence.note_failure(playback_diag::Cause::TRANSPORT, 0, start, end - 1, expected_len,
+				                                  0, cur_stream->read_head, cur_stream->len, result.error);
 				if (cur_stream->retry_cnt_left) {
 					cur_stream->retry_cnt_left--;
 				} else {
@@ -388,6 +484,8 @@ void NetworkStreamDownloader::delete_all() {
 void network_downloader_thread(void *downloader_) {
 	NetworkStreamDownloader *downloader = (NetworkStreamDownloader *)downloader_;
 
+	freeze_diag::register_thread(freeze_diag::DOWNLOADER);
+	freeze_diag::phase("dl:loop");
 	downloader->downloader_thread();
 
 	threadExit(0);

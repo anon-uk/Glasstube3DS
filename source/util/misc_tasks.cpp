@@ -2,6 +2,7 @@
 #include "data_io/settings.hpp"
 #include "data_io/history.hpp"
 #include "data_io/subscription_util.hpp"
+#include "data_io/liked_videos_app.hpp"
 #include "data_io/string_resource.hpp"
 #include "system/change_setting.hpp"
 #include "headers.hpp"
@@ -30,6 +31,9 @@ void misc_tasks_thread_func(void *arg) {
 		} else if (request[TASK_SAVE_SUBSCRIPTION]) {
 			request[TASK_SAVE_SUBSCRIPTION] = false;
 			save_subscription();
+		} else if (request[TASK_SAVE_LIKED]) {
+			request[TASK_SAVE_LIKED] = false;
+			liked_save_pending();
 		} else {
 			usleep(50000);
 		}

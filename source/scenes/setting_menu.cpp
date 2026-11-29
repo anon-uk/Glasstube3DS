@@ -1,7 +1,7 @@
 // clang-format off
 #include "headers.hpp"
+#include <sstream> // std::istringstream / std::ostringstream (not transitively included by gcc 16 libstdc++)
 #include <functional>
-#include <sstream>
 #include <regex>
 
 #include "data_io/settings.hpp"
@@ -18,6 +18,8 @@
 #include "network_decoder/network_io.hpp"
 #include "rapidjson_wrapper.hpp"
 #include "oauth/oauth.hpp"
+#include "updater/update_app.hpp"
+#include "ui/modern.hpp"
 
 struct SectionTitleWithInfoView : public FixedSizeView {
 	UI::FlexibleString<SectionTitleWithInfoView> title_text;
@@ -47,7 +49,7 @@ struct SectionTitleWithInfoView : public FixedSizeView {
 		Draw(title_text, x0 + SMALL_MARGIN, y_pos, 0.6, 0.6, DEFAULT_TEXT_COLOR);
 		
 		double info_x = x0 + SMALL_MARGIN + Draw_get_width(title_text, 0.6) + 5;
-		Draw("ⓘ", info_x, y_pos + (0.6 - 0.45) * DEFAULT_FONT_INTERVAL / 2, 0.45, 0.45, 0xFFFF9030);
+		Draw("ⓘ", info_x, y_pos + (0.6 - 0.45) * DEFAULT_FONT_INTERVAL / 2, 0.45, 0.45, POCKET_ACCENT);
 	}
 	
 	void update_(Hid_info key) override {
@@ -66,9 +68,6 @@ namespace Settings {
 	bool already_init = false;
 	bool exiting = false;
 	
-	bool is_3dsx = false;
-	std::string path_3dsx;
-	
 	TextView *toast_view;
 	int toast_frames_left = 0;
 	
@@ -76,8 +75,6 @@ namespace Settings {
 	VerticalListView *main_view;
 	TabView *main_tab_view;
 	
-	ProgressBarView *update_progress_bar_view;
-	VerticalListView *release_notes_view;
 	
 	// OAuth state
 	bool oauth_check_timer_active = false;
@@ -91,37 +88,161 @@ namespace Settings {
 	Thread oauth_worker_thread;
 	
 	int CONTENT_Y_HIGH = 240;
-	constexpr int TOP_HEIGHT = MIDDLE_FONT_INTERVAL + SMALL_MARGIN * 2;
+	constexpr int TOP_HEIGHT = 34; // OpenTube r13: screen header, segmented tabs below it
 	
 	constexpr int DIALOG_WIDTH = 240;
 	
-	// used for updating of the app
-	enum class UpdateState {
-		CHECKING_UPDATES,
-		FAILED_CHECKING,
-		UP_TO_DATE,
-		UPDATES_AVAILABLE,
-		INSTALLING,
-		FAILED_INSTALLING,
-		SUCCEEDED_INSTALLING
-	};
-	UpdateState update_state = UpdateState::CHECKING_UPDATES;
-	
-	static std::string update_error_message;
-	
-	static std::string update_url_cia;
-	static std::string update_url_3dsx;
-	static std::string next_version_str;
+	// OpenTube r15: the updater lives in updater/update_app.cpp (own-repo releases, verified before install)
 	static Mutex resource_lock;
-	static std::string install_progress_str;
-	
-	static Thread update_worker_thread;
 	
 	Thread settings_misc_thread;
 };
 using namespace Settings;
 
 void (*show_info_popup_callback)(const std::string &, int) = nullptr;
+
+// ---- OpenTube r15 Update tab ------------------------------------------------------------------------------------------
+static std::string mb(uint64_t bytes) {
+	char buf[32];
+	snprintf(buf, sizeof(buf), "%.1f MB", bytes / 1048576.0);
+	return buf;
+}
+static std::string update_action_label(const UpdaterView &v) {
+	using updater::State;
+	std::string next = "OpenTube " + updater::version_string(v.release.version);
+	switch (v.state) {
+	case State::AVAILABLE:
+		return v.is_3dsx ? shell::tr("UPDATE_CHECK_AGAIN", "Check again") : shell::tr("UPDATE_DOWNLOAD", "Download") + " " + next;
+	case State::DOWNLOAD_FAILED:
+		return shell::tr("UPDATE_DOWNLOAD_AGAIN", "Try the download again");
+	case State::DOWNLOADING:
+		return shell::tr("UPDATE_CANCEL_DOWNLOAD", "Cancel download");
+	case State::READY:
+		return shell::tr("UPDATE_INSTALL", "Install") + " " + next;
+	case State::CHECKING:
+	case State::INSTALLING:
+	case State::INSTALLED:
+		return "";
+	default:
+		return shell::tr("UPDATE_CHECK", "Check for updates");
+	}
+}
+static void confirm(const std::string &text, const std::string &ok_label, std::function<void()> on_ok) {
+	std::vector<std::string> lines = modern::wrap(text, DIALOG_WIDTH, modern::T_BODY, 6);
+	popup_view->get_message_view()->set_text_lines(lines)->update_y_range(0, 15 * lines.size() + 10);
+	popup_view->set_buttons<std::function<std::string ()> >({
+		[] () { return LOCALIZED(CANCEL); },
+		[ok_label] () { return ok_label; }
+	},
+	[on_ok] (OverlayDialogView &, int button_pressed) {
+		if (button_pressed == 1) on_ok();
+		return true; // close the dialog
+	});
+	popup_view->set_is_visible(true);
+	var_need_refresh = true;
+}
+static void update_action() {
+	using updater::State;
+	UpdaterView v = Updater_snapshot(); // the confirmation binds exactly what is shown now
+	std::string msg, next = "OpenTube " + updater::version_string(v.release.version);
+	switch (v.state) {
+	case State::AVAILABLE:
+	case State::DOWNLOAD_FAILED:
+		if (v.is_3dsx) {
+			if (!Updater_check(&msg)) shell::toast(msg);
+			break;
+		}
+		confirm("Download " + next + " (" + mb(v.release.cia.size) + ") from github.com/krsvc/OpenTube? It is checked "
+		        "against SHA256SUMS. Nothing is installed until you confirm again.",
+		        shell::tr("UPDATE_DOWNLOAD", "Download"), [v] () {
+			std::string m;
+			if (!Updater_download(v.release, &m)) shell::toast(m);
+		});
+		break;
+	case State::DOWNLOADING:
+		if (!Updater_cancel(&msg)) shell::toast(msg);
+		break;
+	case State::READY: {
+		std::string blocker = Updater_install_blocker();
+		if (!blocker.empty()) {
+			shell::toast(blocker); // never stopped for the user
+			break;
+		}
+		confirm("Install " + next + " now? Keep the console on and the SD card in until it finishes; the installation "
+		        "cannot be cancelled. Settings, history, liked videos and downloads are kept.",
+		        shell::tr("UPDATE_INSTALL", "Install"), [v] () {
+			std::string m;
+			if (!Updater_install(v.staged.sha256, &m)) shell::toast(m);
+		});
+		break;
+	}
+	case State::CHECKING:
+	case State::INSTALLING:
+	case State::INSTALLED:
+		break;
+	default:
+		if (!Updater_check(&msg)) shell::toast(msg);
+		break;
+	}
+	var_need_refresh = true;
+}
+// status, version details, notes and progress of the updater (read-only; the button below acts)
+struct UpdatePanelView : public FixedSizeView {
+	static constexpr int HEIGHT = 200;
+	UpdatePanelView(double x0, double y0, double w, double h) : View(x0, y0), FixedSizeView(x0, y0, w, h) {}
+	void draw_() const override {
+		using updater::State;
+		const ThemeTokens &t = theme_cur();
+		UpdaterView v = Updater_snapshot();
+		float x = x0 + 10, y = y0 + 6, w = 300;
+		modern::text("OpenTube " + Updater_current_version(), x, y, modern::T_TITLE, t.tx);
+		modern::text(shell::tr("UPDATE_SOURCE", "Stable releases from github.com/krsvc/OpenTube"), x, y + 18,
+		             modern::T_META, t.tx2);
+		y += 36;
+		for (auto &line : modern::wrap(v.message.empty() ? shell::tr("UPDATE_IDLE", "Not checked yet in this session.") : v.message,
+		                               w, modern::T_BODY, 3)) {
+			modern::text(line, x, y, modern::T_BODY, v.state == State::CHECK_FAILED || v.state == State::DOWNLOAD_FAILED ||
+			                                                 v.state == State::INSTALL_FAILED ? t.err : t.tx);
+			y += 15;
+		}
+		if ((v.state == State::DOWNLOADING || v.state == State::INSTALLING) && v.total) {
+			float f = (float)std::min<uint64_t>(v.done, v.total) / v.total;
+			modern::pill(x, y + 4, w, 6, t.surf2);
+			modern::pill(x, y + 4, std::max(6.0f, w * f), 6, t.acc);
+			modern::text(mb(v.done) + " / " + mb(v.total), x, y + 12, modern::T_META, t.tx2);
+			y += 30;
+		}
+		bool has_release = !v.release.tag.empty() && v.state != State::UP_TO_DATE && v.state != State::NO_RELEASE &&
+		                   v.state != State::CHECK_FAILED && v.state != State::CHECKING;
+		if (has_release) {
+			modern::text(modern::ellipsize("OpenTube " + updater::version_string(v.release.version) +
+			                                   (v.release.title.empty() ? "" : " \xC2\xB7 " + v.release.title),
+			                               w, modern::T_ROW),
+			             x, y + 2, modern::T_ROW, t.tx);
+			y += 20;
+			int budget = v.is_3dsx ? 3 : 4; // release notes: their own line breaks kept, bounded
+			for (size_t pos = 0; pos <= v.release.notes.size() && budget > 0;) {
+				size_t nl = v.release.notes.find('\n', pos);
+				std::string para = v.release.notes.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+				pos = nl == std::string::npos ? v.release.notes.size() + 1 : nl + 1;
+				for (auto &line : modern::wrap(para, w, modern::T_META, budget)) {
+					modern::text(line, x, y, modern::T_META, t.tx2);
+					y += 13;
+					budget--;
+				}
+			}
+			if (v.is_3dsx) {
+				for (auto &line : modern::wrap("This copy runs as .3dsx: download OpenTube.3dsx from the release page and "
+				                               "replace the file yourself. The app does not overwrite itself.",
+				                               w, modern::T_META, 3)) {
+					modern::text(line, x, y, modern::T_META, t.acc_tx);
+					y += 13;
+				}
+			}
+		}
+	}
+	void update_(Hid_info) override {}
+};
 
 void show_info_popup(const std::string &message, int height = 30) {
 	if (!popup_view) return;
@@ -138,185 +259,6 @@ void show_info_popup(const std::string &message, int height = 30) {
 	var_need_refresh = true;
 }
 
-
-std::string install_update(NetworkSessionList &session_list) {
-	std::string new_error_message = "";
-	auto url = is_3dsx ? update_url_3dsx : update_url_cia;
-	// auto url = update_url_cia;
-	
-	resource_lock.lock();
-	install_progress_str = LOCALIZED(ACCESSING);
-	resource_lock.unlock();
-	update_progress_bar_view->set_progress(0);
-	update_progress_bar_view->set_is_visible(true);
-	
-	bool first = true;
-	auto result = session_list.perform(HttpRequest::GET(url, {}).with_progress_func([&] (u64 now, u64 total) {
-		if (total < 10000) return; // ignore header(?)
-		if (first) {
-			first = false;
-			resource_lock.lock();
-			install_progress_str = LOCALIZED(DOWNLOADING);
-			resource_lock.unlock();
-		}
-		update_progress_bar_view->set_progress((double) now / total);
-	}));
-	
-	if (result.fail) return "curl deep fail : " + result.error;
-	if (result.status_code != 200) return "http returned " + std::to_string(result.status_code);
-	
-	resource_lock.lock();
-	install_progress_str = LOCALIZED(INSTALLING);
-	resource_lock.unlock();
-	update_progress_bar_view->set_progress(1.0);
-	
-	Result libctru_result;
-	if (is_3dsx) {
-		char *slash_ptr = strrchr(path_3dsx.c_str(), '/');
-		if (!slash_ptr) return "no slash in 3dsx path : " + path_3dsx;
-		size_t slash_index = slash_ptr - path_3dsx.c_str();
-		auto tmp_res = Path(path_3dsx).write_file(result.data.data(), result.data.size());
-		if (tmp_res.code != 0) return "Failed to write to .3dsx file : " + tmp_res.string + " " + std::to_string(tmp_res.code);
-	} else {
-		Handle am_handle = 0;
-		if ((libctru_result = AM_StartCiaInstall(MEDIATYPE_SD, &am_handle))) return "AM_StartCiaInstall() returned " + std::to_string(libctru_result);
-		
-		update_progress_bar_view->set_progress(0.0);
-		
-		const size_t BLOCK_SIZE = 200000;
-		for (size_t i = 0; i < result.data.size(); ) {
-			size_t size = std::min(BLOCK_SIZE, result.data.size() - i);
-			u32 size_written;
-			libctru_result = FSFILE_Write(am_handle, &size_written, i, result.data.data() + i, size, FS_WRITE_FLUSH);
-			i += size_written;
-			if (libctru_result) return "FSFILE_Write() returned " + std::to_string(libctru_result);
-			update_progress_bar_view->set_progress((double) i / result.data.size());
-		}
-		update_progress_bar_view->set_progress(1.0);
-		
-		libctru_result = AM_FinishCiaInstall(am_handle);
-		if (libctru_result) return "AM_FinishCiaInstall() returned " + std::to_string(libctru_result);
-	}
-	return "";
-}
-
-static void update_worker_thread_func(void *) {
-	logger.info("updater", "Thread started.");
-	
-	static NetworkSessionList session_list;
-	session_list.init();
-	
-	while (!exiting) {
-		if (update_state == UpdateState::CHECKING_UPDATES) {
-			std::string new_error_message;
-			
-			bool check_success = false;
-			auto result = session_list.perform(HttpRequest::GET("https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest", {}));
-			if (result.fail) new_error_message = "Failed accessing(deep fail) : " + result.fail;
-			else if (result.status_code == 200) {
-				result.data.push_back('\0');
-				rapidjson::Document json_root;
-				std::string error;
-				RJson result_json = RJson::parse(json_root, (char *) result.data.data(), error);
-				if (error != "") {
-					logger.error("updater", "failed to parse json : " + error);
-					new_error_message = "failed to parse json : " + error;
-				} else {
-					update_url_3dsx = update_url_cia;
-					for (auto item : result_json["assets"].array_items()) {
-						auto url = item["browser_download_url"].string_value();
-						if (url.size() >= 5 && url.substr(url.size() - 5, 5) == ".3dsx") update_url_3dsx = url;
-						if (url.size() >= 4 && url.substr(url.size() - 4, 4) == ".cia") update_url_cia = url;
-					}
-					if (update_url_cia == "") new_error_message = "could not find .cia url";
-					if (update_url_3dsx == "") new_error_message = "could not find .3dsx url";
-					if (update_url_cia != "" && update_url_3dsx != "") {
-						// lexicographically compare the sequence of version numbers ([0, 4, 1] if v0.4.1)
-						auto version_str_to_vector = [] (const std::string &str) {
-							size_t head = 0;
-							std::vector<int> res;
-							while (head < str.size()) {
-								while (head < str.size() && !isdigit(str[head])) head++;
-								if (head >= str.size()) break;
-								int cur = 0;
-								while (head < str.size() && isdigit(str[head])) cur = cur * 10 + str[head++] - '0';
-								res.push_back(cur);
-							}
-							return res;
-						};
-						auto new_version_seq = version_str_to_vector(result_json["tag_name"].string_value());
-						auto cur_version_seq = version_str_to_vector(DEF_CURRENT_APP_VER);
-						bool update_available = cur_version_seq < new_version_seq;
-						std::string release_notes = result_json["body"].string_value();
-						std::istringstream lines(release_notes);
-						std::ostringstream wrapped;
-						std::string line;
-						size_t line_len = 0;
-						const size_t line_length = 47;
-						std::vector<std::string> release_notes_lines;
-
-						while (std::getline(lines, line)) {
-  						    std::istringstream words(line);
- 						    std::string word;
- 						    size_t line_len = 0;
-
-						    while (words >> word) {
-  						        if (line_len + word.length() > line_length) {
-  						            wrapped << "\n";
-  						            release_notes_lines.push_back(wrapped.str());
-  						            wrapped.str("");
- 						            line_len = 0;
-  						        }
-  						        wrapped << word << " ";
-  						        line_len += word.length() + 1;
- 						    }
-   						wrapped << "\n";
-  						release_notes_lines.push_back(wrapped.str());
-  						wrapped.str("");
-						}
-
-						release_notes = wrapped.str();
-
-   						resource_lock.lock();
-   						release_notes_view->set_is_visible(true);
-   						while (!release_notes_view->views.empty()) {
- 						    delete release_notes_view->views.back();
- 						    release_notes_view->views.pop_back();
-   						}
-   						for (const auto& note_line : release_notes_lines) {
-   						    release_notes_view->views.push_back((new TextView(0, 0, 320, DEFAULT_FONT_INTERVAL))->set_text(note_line));
-   						}
-   						resource_lock.unlock();
-
-						if (update_available) update_state = UpdateState::UPDATES_AVAILABLE, next_version_str = result_json["tag_name"].string_value();
-						else update_state = UpdateState::UP_TO_DATE;
-						check_success = true;
-					}
-				}
-			} else new_error_message = "http returned " + std::to_string(result.status_code);
-			if (!check_success) update_state = UpdateState::FAILED_CHECKING;
-			if (new_error_message != "") {
-				resource_lock.lock();
-				update_error_message = new_error_message;
-				resource_lock.unlock();
-			}
-		}
-		if (update_state == UpdateState::INSTALLING) {
-			std::string error = install_update(session_list);
-			if (error == "") update_state = UpdateState::SUCCEEDED_INSTALLING;
-			else {
-				resource_lock.lock();
-				update_error_message = error;
-				resource_lock.unlock();
-				update_state = UpdateState::FAILED_INSTALLING;
-			}
-		}
-		usleep(100000);
-	}
-	
-	logger.info("updater", "Thread exit.");
-	threadExit(0);
-}
 
 static void oauth_worker_thread_func(void *) {
 	logger.info("oauth_worker", "Thread started.");
@@ -444,8 +386,6 @@ void Sem_init(void) {
 	popup_view->set_is_visible(false);
 	toast_view = new TextView((320 - 150) / 2, 190, 150, DEFAULT_FONT_INTERVAL + SMALL_MARGIN);
 	toast_view->set_is_visible(false);
-	release_notes_view = new VerticalListView(0, 10, 320);
-	release_notes_view->set_is_visible(false);
 	
 	main_tab_view = (new TabView(0, 0, 320, CONTENT_Y_HIGH - TOP_HEIGHT))
 		->set_stretch_subview(true)
@@ -563,18 +503,9 @@ void Sem_init(void) {
 							}
 						}),
 					// Dark theme
-					(new SelectorView(0, 0, 320, 35, true))
-						->set_texts({
-							(std::function<std::string ()>) []() { return LOCALIZED(OFF); },
-							(std::function<std::string ()>) []() { return LOCALIZED(ON); }
-						}, var_night_mode)
-						->set_title([](const SelectorView &) { return LOCALIZED(DARK_THEME); })
-						->set_on_change([](const SelectorView &view) {
-							if (var_night_mode != view.selected_button) {
-								var_night_mode = view.selected_button;
-								misc_tasks_request(TASK_SAVE_SETTINGS);
-							}
-						}),
+					(new ThemePickerView(0, 0, 320, 64)) // OpenTube r13: replaces the Dark theme toggle (dark_theme kept in sync)
+						->set_title([]() { return shell::tr("THEME", "Theme"); })
+						->set_on_change([](ThemeId) { misc_tasks_request(TASK_SAVE_SETTINGS); }),
 					// Disable pull to refresh
 					(new SelectorView(0, 0, 320, 35, true))
 						->set_texts({
@@ -671,10 +602,9 @@ void Sem_init(void) {
 						->set_text((std::function<std::string ()>) [] () { return LOCALIZED(REMOVE_ALL_HISTORY); })
 						->set_x_alignment(TextView::XAlign::CENTER)
 						->set_text_offset(0, -2)
+						->set_get_text_color([] () { return POCKET_ON_ACCENT; })
 						->set_get_background_color([] (const View &view) {
-							int red = std::min<int>(0xFF, 0xD0 + 0x30 * view.touch_darkness);
-							int other = 0x30 * (1 - view.touch_darkness);
-							return 0xFF000000 | other << 8 | other << 16 | red;
+							return View::blend_color(POCKET_ACCENT, POCKET_PRESSED, view.touch_darkness * 0.5);
 						})
 						->set_on_view_released([] (View &view) {
 							popup_view->get_message_view()->set_text_lines(split_string(LOCALIZED(REMOVE_ALL_HISTORY_CONFIRM), '\n'))->update_y_range(0, 30);
@@ -692,9 +622,9 @@ void Sem_init(void) {
 										->set_text((std::function<std::string ()>) [] () { return LOCALIZED(ALL_HISTORY_REMOVED); })
 										->set_x_alignment(TextView::XAlign::CENTER)
 										->set_text_offset(0, -1)
-										->set_get_text_color([] () { return (u32) -1; })
+										->set_get_text_color([] () { return DEFAULT_TEXT_COLOR; })
 										->update_y_range(tabbed_content_y_high - 20, tabbed_content_y_high - 5)
-										->set_get_background_color([] (const View &) { return 0x50000000; })
+										->set_get_background_color([] (const View &) { return POCKET_PRESSED; })
 										->set_is_visible(true);
 									toast_frames_left = 120;
 								}
@@ -705,72 +635,19 @@ void Sem_init(void) {
 						}),
 					(new EmptyView(0, 0, 320, 10))
 				}),
-			// Tab #4 : Update
+			// Tab #4 : Update (OpenTube r15: krsvc/OpenTube stable releases, two confirmations, see update_app.hpp)
 			(new ScrollView(0, 0, 320, 0))
 				->set_views({
-					(new TextView(0, 0, 320, DEFAULT_FONT_INTERVAL + SMALL_MARGIN * 2))
-						->set_text((std::function<std::string ()>) [] () { return LOCALIZED(UPDATE) + " - " + DEF_CURRENT_APP_VER; })
-						->set_font_size(0.6, DEFAULT_FONT_INTERVAL)
-						->set_text_offset(0, -2),
-					(new TextView(0, 0, 320, DEFAULT_FONT_INTERVAL + SMALL_MARGIN))
-						->set_text((std::function<std::string ()>) [] () -> std::string {
-							if (update_state == UpdateState::CHECKING_UPDATES) return LOCALIZED(CHECKING_FOR_UPDATES);
-							if (update_state == UpdateState::FAILED_CHECKING) return LOCALIZED(FAILED_CHECKING_UPDATES) + " : " + update_error_message;
-							if (update_state == UpdateState::UP_TO_DATE) return LOCALIZED(APP_UP_TO_DATE);
-							if (update_state == UpdateState::UPDATES_AVAILABLE) return LOCALIZED(UPDATES_AVAILABLE) + " : " + next_version_str;
-							if (update_state == UpdateState::INSTALLING) return install_progress_str;
-							if (update_state == UpdateState::FAILED_INSTALLING) return LOCALIZED(UPDATE_FAIL) + " : " + update_error_message;
-							if (update_state == UpdateState::SUCCEEDED_INSTALLING) return LOCALIZED(UPDATE_SUCCESS);
-							return "";
-						}),
-					(new EmptyView(0, 0, 320, SMALL_MARGIN)),
-					(update_progress_bar_view = (new ProgressBarView(10, 0, 300, 5)))
-						->set_get_color([] () { return DEF_DRAW_BLUE; })
-						->set_is_visible(false),
-					(new EmptyView(0, 0, 320, SMALL_MARGIN)),
-					(new TextView(10, 0, 100, DEFAULT_FONT_INTERVAL + SMALL_MARGIN * 2))
-						->set_text((std::function<std::string ()>) [] () -> std::string {
-							if (update_state == UpdateState::FAILED_CHECKING || update_state == UpdateState::UP_TO_DATE) return LOCALIZED(RETRY);
-							if (update_state == UpdateState::UPDATES_AVAILABLE) return LOCALIZED(UPDATE);
-							if (update_state == UpdateState::FAILED_INSTALLING) return LOCALIZED(RETRY);
-							return "";
-						})
+					new UpdatePanelView(0, 0, 320, UpdatePanelView::HEIGHT),
+					(new TextView(10, 0, 300, DEFAULT_FONT_INTERVAL + SMALL_MARGIN * 2))
+						->set_text((std::function<std::string ()>) [] () { return update_action_label(Updater_snapshot()); })
 						->set_x_alignment(TextView::XAlign::CENTER)
 						->set_text_offset(0, -1)
-						->set_on_view_released([] (const View &) {
-							if (update_state == UpdateState::FAILED_CHECKING || update_state == UpdateState::UP_TO_DATE) {
-								update_state = UpdateState::CHECKING_UPDATES;
-								var_need_refresh = true;
-							}
-							if (update_state == UpdateState::UPDATES_AVAILABLE || update_state == UpdateState::FAILED_INSTALLING) {
-								std::vector<std::string> confirm_lines;
-								if (is_3dsx) confirm_lines = truncate_str(std::regex_replace(LOCALIZED(OVERWRITE_3DSX_CONFIRM), std::regex("%0"), path_3dsx), DIALOG_WIDTH, 3, 0.5, 0.5);
-								else confirm_lines = {LOCALIZED(INSTALL_CIA_CONFIRM)};
-								
-								popup_view->get_message_view()->set_text_lines(confirm_lines)->update_y_range(0, 45);
-								popup_view->set_buttons<std::function<std::string ()> >({
-									[] () { return LOCALIZED(CANCEL); },
-									[] () { return LOCALIZED(OK); }
-								},
-								[] (OverlayDialogView &, int button_pressed) {
-									if (button_pressed == 1) update_state = UpdateState::INSTALLING;
-									return true; // close the dialog
-								});
-								popup_view->set_is_visible(true);
-								var_need_refresh = true;
-							}
-						})
+						->set_on_view_released([] (const View &) { update_action(); })
 						->set_get_background_color([] (const View &view) -> u32 {
-							if (update_state == UpdateState::FAILED_CHECKING || update_state == UpdateState::UPDATES_AVAILABLE || update_state == UpdateState::UP_TO_DATE) {
-								int blue = std::min<int>(0xFF, 0xB0 + 0x30 * view.touch_darkness);
-								int other = 0x50 + 0x20 * (1 - view.touch_darkness);
-								return 0xFF000000 | blue << 16 | other << 8 | other;
-							}
-							return DEFAULT_BACK_COLOR;
+							return update_action_label(Updater_snapshot()).empty() ? DEFAULT_BACK_COLOR
+							                                                       : View::STANDARD_BUTTON_BACKGROUND(view);
 						}),
-					(new RuleView(0, 6, 320, 1))
-					    ->set_get_background_color([] (const View &) {return DEFAULT_BACK_COLOR; }),
-					    release_notes_view,
 					(new EmptyView(0, 0, 320, DEFAULT_FONT_INTERVAL))
 				}),
 			// Tab #5 : Advanced
@@ -879,15 +756,14 @@ void Sem_init(void) {
 						})
 						->set_x_alignment(TextView::XAlign::CENTER)
 						->set_text_offset(0, -2)
+						->set_get_text_color([] () {
+							return OAuth::oauth_state == OAuth::OAuthState::AUTHENTICATED ? DEFAULT_TEXT_COLOR : POCKET_ON_ACCENT;
+						})
 						->set_get_background_color([] (const View &view) {
 							if (OAuth::oauth_state == OAuth::OAuthState::AUTHENTICATED) {
-								int red = std::min(0xFF, (int)(0xD0 + 0x30 * view.touch_darkness));
-								int other = (int)(0x30 * (1 - view.touch_darkness));
-								return 0xFF000000 | other << 8 | other << 16 | red;
+								return View::STANDARD_BUTTON_BACKGROUND(view); // logout: neutral
 							}
-							int blue = std::min(0xFF, (int)(0xB0 + 0x30 * view.touch_darkness));
-							int other = (int)(0x50 + 0x20 * (1 - view.touch_darkness));
-							return 0xFF000000 | blue << 16 | other << 8 | other;
+							return View::blend_color(POCKET_ACCENT, POCKET_PRESSED, view.touch_darkness * 0.5); // login: primary
 						})
 						->set_on_view_released([] (View &) {
 							if (OAuth::oauth_state == OAuth::OAuthState::AUTHENTICATED) {
@@ -949,30 +825,17 @@ void Sem_init(void) {
 	main_view = (new VerticalListView(0, 0, 320))
 		->set_views({
 			// 'Settings'
-			(new TextView(0, 0, 320, MIDDLE_FONT_INTERVAL))
+			(new TextView(0, 0, 320, TOP_HEIGHT))
 				->set_text((std::function<std::string ()>) [] () { return LOCALIZED(SETTINGS); })
 				->set_font_size(MIDDLE_FONT_SIZE, MIDDLE_FONT_INTERVAL)
+				->set_text_offset(7, -1)
 				->set_get_background_color([] (const View &) { return DEFAULT_BACK_COLOR; }),
-			// ---------------------
-			(new RuleView(0, 0, 320, SMALL_MARGIN * 2))
-				->set_get_background_color([] (const View &) { return DEFAULT_BACK_COLOR; }),
+			(new EmptyView(0, 0, 320, 0)),
 			main_tab_view
 		})
 		->set_draw_order({2, 1, 0});
 		
 	
-	is_3dsx = envIsHomebrew();
-	if (is_3dsx) {
-		const char *arglist = envGetSystemArgList();
-		int argc = *(u32 *) arglist;
-		if (argc) {
-			arglist += 4;
-			path_3dsx = arglist;
-			if (path_3dsx.substr(0, 6) == "sdmc:/") path_3dsx = path_3dsx.substr(5, path_3dsx.size() - 5);
-		}
-	}
-	
-	update_worker_thread = threadCreate(update_worker_thread_func, (void*)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW, 1, false);
 	oauth_worker_thread = threadCreate(oauth_worker_thread_func, (void*)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW, 1, false);
 	
 	// Initialize OAuth
@@ -1014,8 +877,6 @@ void Sem_exit(void) {
 	OAuth::exit();
 	
 	u64 time_out = 10000000000;
-	logger.info(DEF_MENU_EXIT_STR, "threadJoin()...", threadJoin(update_worker_thread, time_out));
-	threadFree(update_worker_thread);
 	logger.info(DEF_MENU_EXIT_STR, "oauth threadJoin()...", threadJoin(oauth_worker_thread, time_out));
 	threadFree(oauth_worker_thread);
 	
@@ -1031,6 +892,9 @@ void Sem_suspend(void) {
 }
 void Sem_resume(std::string arg) {
 	overlay_menu_on_resume();
+	if (arg == "account" && main_tab_view && main_tab_view->views.size() >= 5) {
+		main_tab_view->selected_tab = 4; // You > Account: sign in / out lives in Advanced
+	}
 	thread_suspend = false;
 	var_need_refresh = true;
 }
@@ -1044,8 +908,11 @@ void Sem_draw(void)
 	thumbnail_set_active_scene(SceneType::SETTINGS);
 	
 	bool video_playing_bar_show = video_is_playing();
-	CONTENT_Y_HIGH = 240;
-	if (video_playing_bar_show) CONTENT_Y_HIGH -= VIDEO_PLAYING_BAR_HEIGHT;
+	CONTENT_Y_HIGH = shell::content_bottom(video_playing_bar_show);
+	toast_view->y0 = CONTENT_Y_HIGH - toast_view->get_height() - 6, toast_view->y1 = CONTENT_Y_HIGH - 6;
+	shell::set_top_hints({{"L R", shell::tr("HINT_TABS", "Tabs")},
+	                      {"B", shell::tr("HINT_BACK", "Back")},
+	                      {"START", shell::tr("HINT_MENU", "Menu")}});
 	main_tab_view->update_y_range(0, CONTENT_Y_HIGH - TOP_HEIGHT);
 	
 	if(var_need_refresh || !var_eco_mode)
@@ -1054,16 +921,18 @@ void Sem_draw(void)
 		Draw_frame_ready();
 		video_draw_top_screen();
 		
-		Draw_screen_ready(2, DEFAULT_BACK_COLOR);
+		Draw_screen_ready(1, DEFAULT_BACK_COLOR);
 		
 		resource_lock.lock();
 		main_view->draw();
-		popup_view->draw();
-		toast_view->draw();
 		resource_lock.unlock();
 		
 		if (video_playing_bar_show) video_draw_playing_bar();
-		draw_overlay_menu(CONTENT_Y_HIGH - main_tab_view->tab_selector_height - OVERLAY_MENU_ICON_SIZE);
+		draw_overlay_menu(CONTENT_Y_HIGH);
+		resource_lock.lock();
+		popup_view->draw(); // sheets and toasts above the nav
+		toast_view->draw();
+		resource_lock.unlock();
 		
 		if(Util_expl_query_show_flag())
 			Util_expl_draw();
@@ -1085,14 +954,22 @@ void Sem_draw(void)
 	} else if(Util_expl_query_show_flag()) {
 		Util_expl_main(key);
 	} else {
-		update_overlay_menu(&key);
-		
+		resource_lock.lock();
+		bool popup_open = popup_view->is_visible; // the open sheet owns every input: no nav, You sheet, mini-player or Back
+		resource_lock.unlock();
+		bool taken = !popup_open && update_overlay_menu(&key);
+		if (popup_open) shell::reserve_global_chords(&key);
+
 		// toast_view is never 'updated'
 		resource_lock.lock();
-		if (popup_view->is_visible) popup_view->update(key);
-		else main_view->update(key);
+		if (popup_open) popup_view->update(key);
+		else if (taken) {
+			main_view->reset_holding_status();
+			video_cancel_playing_bar_gesture();
+		} else main_view->update(key);
 		resource_lock.unlock();
-		
+		if (popup_open) return; // B closed the sheet or did nothing: no Back, no mini-player
+
 		if (video_playing_bar_show) video_update_playing_bar(key);
 		
 		if (key.p_b) global_intent.next_scene = SceneType::BACK;

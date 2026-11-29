@@ -19,4 +19,8 @@ bool Util_speaker_is_playing(int play_ch);
 
 bool Util_speaker_is_buffer_empty(int play_ch);
 
+#ifdef DEF_FPS_DIAG
+u32 Util_speaker_queued_samples(int play_ch); // diagnostic only
+#endif
+
 void Util_speaker_exit(int play_ch);

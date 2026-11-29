@@ -1,9 +1,12 @@
 #include "headers.hpp"
 #include "network_decoder.hpp"
 #include "network_downloader.hpp"
+#include "util/freeze_diag.hpp"
 #include <numeric>
 
 extern "C" void memcpy_asm(u8 *, u8 *, int);
+
+static_assert(AVERROR_EOF == playback_diag::AVERROR_EOF_VALUE, "playback_diag AVERROR_EOF mirror out of sync");
 
 /* --------------------------------------------------------- */
 /*                  NetworkDecoderFFmpegIOData               */
@@ -17,8 +20,17 @@ void NetworkDecoderFFmpegIOData::deinit_(int type, bool deinit_stream) {
 	av_freep(&io_context[type]);
 	avformat_close_input(&format_context[type]);
 	if (deinit_stream) {
-		network_stream[type]->quit_request = true;
+		// the downloader may delete the stream as soon as its quit is published: drop every alias first (a combined
+		// stream is also the other entry), so that it is closed and quit exactly once and never touched afterwards
+		NetworkStream *stream = network_stream[type];
 		network_stream[type] = NULL;
+		if (network_stream[!type] == stream) {
+			network_stream[!type] = NULL;
+		}
+		if (stream) {
+			stream->close_local(); // SD file closed now, not when the downloader deletes the stream later
+			stream->quit_request = true;
+		}
 	}
 }
 void NetworkDecoderFFmpegIOData::deinit(bool deinit_stream) {
@@ -34,6 +46,7 @@ static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size o
 	// Util_log_save("dec", "read " + std::to_string(stream->read_head) + " " + std::to_string(buf_size_) + " " +
 	// std::to_string(stream->len));
 	bool cpu_limited = false;
+	const char *prev_phase = NULL;
 	while (!stream->ready ||
 	       !stream->is_data_available(stream->read_head, std::min<u64>(buf_size, stream->len - stream->read_head))) {
 		if (stream->ready && stream->read_head >= stream->len) {
@@ -50,6 +63,8 @@ static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size o
 		if (!cpu_limited) {
 			cpu_limited = true;
 			add_cpu_limit(ADDITIONAL_CPU_LIMIT);
+			prev_phase = freeze_diag::current_phase();
+			freeze_diag::phase("dec:read_wait"); // diagnostic: waiting for the downloader
 		}
 		usleep(20000);
 		if (stream->error || stream->quit_request) {
@@ -64,6 +79,7 @@ static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size o
 	if (cpu_limited) {
 		cpu_limited = false;
 		remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
+		freeze_diag::phase(prev_phase);
 	}
 	stream->network_waiting_status = NULL;
 
@@ -82,6 +98,7 @@ fail:
 	if (cpu_limited) {
 		cpu_limited = false;
 		remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
+		freeze_diag::phase(prev_phase);
 	}
 	stream->network_waiting_status = NULL;
 	return AVERROR_EOF;
@@ -119,6 +136,7 @@ static int64_t seek_network_stream(void *opaque, s64 offset, int whence) { // si
 	// Util_log_save("dec", "seek " + std::to_string(new_pos) + " " + std::to_string(stream->len));
 
 	if (new_pos > stream->len) {
+		stream->evidence.note_seek_rejected(new_pos); // evidence for "root atom offset ...: partial file"
 		return -1;
 	}
 
@@ -141,6 +159,7 @@ Result_with_string NetworkDecoderFFmpegIOData::init_(int type, NetworkDecoder *p
 	int ffmpeg_result;
 
 	network_stream[type]->read_head = 0;
+	network_stream[type]->evidence.clear_seek_evidence(); // fresh demux pass: seek evidence starts over
 
 	opaque[type] = new std::pair<NetworkDecoder *, NetworkStream *>(parent_decoder, network_stream[type]);
 	unsigned char *buffer = (unsigned char *)av_malloc(NETWORK_BUFFER_SIZE);
@@ -725,6 +744,9 @@ Result_with_string NetworkDecoder::init(bool request_hw_decoder) {
 
 	hw_decoder_enabled = request_hw_decoder;
 	interrupt = false;
+	last_read_result[0] = last_read_result[1] = 0;
+	last_reinit_failed[0] = last_reinit_failed[1] = false;
+	clear_last_failure();
 
 	// init decoder
 	if (!is_audio_only()) {
@@ -823,6 +845,8 @@ Result_with_string NetworkDecoder::read_packet(int type) {
 	}
 
 	ffmpeg_result = av_read_frame(io->format_context[type], tmp_packet);
+	last_read_result[type] = ffmpeg_result;
+	last_reinit_failed[type] = false;
 	if (ffmpeg_result != 0) {
 		result.error_description = "av_read_frame() failed";
 		goto ffmpeg_fail;
@@ -860,6 +884,7 @@ ffmpeg_fail:
 	result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 	return result;
 reinit_fail:
+	last_reinit_failed[type] = true;
 	logger.error("debug", "avformat reinit fail : " + result.error_description);
 	return result;
 }
@@ -879,44 +904,52 @@ NetworkDecoder::PacketType NetworkDecoder::next_decode_type() {
 		}
 	}
 
-	bool video_empty = packet_buffer[VIDEO].empty();
-	bool audio_empty = packet_buffer[AUDIO].empty();
-	bool video_decoded_empty = video_tmp_frames.empty() && video_mvd_tmp_frames.empty();
-
-	// Check if the stream reached EOF
-	auto is_stream_eof = [&](int type) {
-		auto stream = io->network_stream[type];
-		return stream && stream->ready && stream->read_head >= stream->len;
-	};
-	// Check if the stream has error or quit request
-	auto is_stream_error_or_quit = [&](int type) {
-		auto stream = io->network_stream[type];
-		return stream && (stream->error || stream->quit_request);
-	};
-
-	if (video_empty && audio_empty && video_decoded_empty) {
-		if (is_av_separate()) {
-			if ((is_stream_eof(VIDEO) || is_stream_error_or_quit(VIDEO)) &&
-			    (is_stream_eof(AUDIO) || is_stream_error_or_quit(AUDIO))) {
-				return PacketType::EoF;
-			}
-		} else {
-			if (is_stream_eof(BOTH) || is_stream_error_or_quit(BOTH)) {
-				return PacketType::EoF;
-			}
+	// The decision itself lives in playback_diag::decide_next_packet() so that it can be
+	// exercised by the host tests (tests/host). Here we only snapshot the live state.
+	playback_diag::DecisionInput in;
+	in.av_separate = is_av_separate();
+	in.audio_only = is_audio_only();
+	in.interrupt = interrupt;
+	in.packets_video = !packet_buffer[VIDEO].empty();
+	in.packets_audio = !packet_buffer[AUDIO].empty();
+	in.decoded_video_pending = !(video_tmp_frames.empty() && video_mvd_tmp_frames.empty());
+	for (int type = 0; type < 2; type++) {
+		in.read_result[type] = last_read_result[type];
+		in.reinit_failed[type] = last_reinit_failed[type];
+		NetworkStream *stream = io->network_stream[type];
+		if (stream) {
+			playback_diag::StreamState &o = in.stream[type];
+			o.present = true;
+			o.ready = stream->ready;
+			o.error = stream->error;
+			o.quit = stream->quit_request;
+			o.read_head = stream->read_head;
+			o.len = stream->len;
+			stream->evidence.snapshot(&o); // consistent copy under the stream's evidence lock
 		}
-		return PacketType::None;
+	}
+	if (in.packets_video && in.packets_audio) {
+		in.video_dts = packet_buffer[VIDEO][0]->dts * av_q2d(get_stream(VIDEO)->time_base);
+		in.audio_dts = packet_buffer[AUDIO][0]->dts * av_q2d(get_stream(AUDIO)->time_base);
 	}
 
-	if (!packet_buffer[AUDIO].size()) {
+	playback_diag::FailureRecord record;
+	switch (playback_diag::decide_next_packet(in, &record)) {
+	case playback_diag::Decision::VIDEO:
 		return PacketType::VIDEO;
-	}
-	if (!packet_buffer[VIDEO].size()) {
+	case playback_diag::Decision::AUDIO:
 		return PacketType::AUDIO;
+	case playback_diag::Decision::END_OF_STREAM:
+		return PacketType::EoF;
+	case playback_diag::Decision::INTERRUPTED:
+		return PacketType::INTERRUPTED;
+	case playback_diag::Decision::ERROR:
+		last_failure = record; // captured before any teardown
+		return PacketType::ERROR;
+	case playback_diag::Decision::NONE:
+		break;
 	}
-	double video_dts = packet_buffer[VIDEO][0]->dts * av_q2d(get_stream(VIDEO)->time_base);
-	double audio_dts = packet_buffer[AUDIO][0]->dts * av_q2d(get_stream(AUDIO)->time_base);
-	return video_dts <= audio_dts ? PacketType::VIDEO : PacketType::AUDIO;
+	return PacketType::None;
 }
 Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 	Result_with_string result;
@@ -1182,6 +1215,7 @@ Result_with_string NetworkDecoder::get_decoded_video_frame(int width, int height
 			return result;
 		}
 		AVFrame *cur_frame = video_tmp_frames.get_next_poped();
+		video_tmp_frames.pop();
 
 		int cpy_size[2] = {
 		    0,
@@ -1200,7 +1234,6 @@ Result_with_string NetworkDecoder::get_decoded_video_frame(int width, int height
 		*data = sw_video_output_tmp;
 
 		av_frame_unref(cur_frame);
-		video_tmp_frames.pop();
 	}
 
 	buffered_pts_list_lock.lock();
@@ -1216,6 +1249,13 @@ Result_with_string NetworkDecoder::seek(s64 microseconds) {
 	Result_with_string result;
 
 	clear_buffer();
+	// explicit seek: a previously rejected seek no longer describes the upcoming read sequence
+	// (length-mismatch evidence stays: it is a property of the stream, not of the read position)
+	for (int type = 0; type < 2; type++) {
+		if (io->network_stream[type]) {
+			io->network_stream[type]->evidence.clear_seek_evidence();
+		}
+	}
 
 	s64 min_ts = std::max<s64>(0, microseconds - 1000000);
 	s64 max_ts = microseconds + 500000;

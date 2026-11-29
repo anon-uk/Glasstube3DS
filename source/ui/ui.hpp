@@ -21,4 +21,8 @@
 #include "views/specialized/succinct_video.hpp"
 #include "views/specialized/succinct_channel.hpp"
 #include "views/specialized/channel.hpp"
+#include "views/theme_picker.hpp"
 #include "ui_common.hpp"
+#include "modern.hpp"
+#include "shell.hpp"
+#include "views/cue.hpp"

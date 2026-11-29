@@ -125,6 +125,14 @@ Result_with_string NetworkMultipleDecoder::init(std::string video_url, std::stri
 		// handle redirect
 		both_url = get_base_url(both_stream->url);
 	}
+	return publish_first_fragment(result, tmp_ffmpeg_data, fragment_id, streams, request_hw_decoder);
+}
+// shared by the online init() and init_local(): publish the first fragment to the decoder, or undo everything
+Result_with_string NetworkMultipleDecoder::publish_first_fragment(Result_with_string result,
+                                                                  NetworkDecoderFFmpegIOData &tmp_ffmpeg_data,
+                                                                  int fragment_id,
+                                                                  const std::vector<NetworkStream *> &streams,
+                                                                  bool request_hw_decoder) {
 	if (result.code != 0) {
 		goto cleanup;
 	}
@@ -161,9 +169,16 @@ Result_with_string NetworkMultipleDecoder::init(std::string video_url, std::stri
 	return result;
 
 cleanup:
+	// decoder.io may point at fragments[fragment_id] and be read by the UI thread while decoder.ready is set
+	// (init_filter() failure); withdraw it before that fragment is freed and its streams are quit
+	decoder.unpublish_io();
 	tmp_ffmpeg_data.deinit(false);
+	// if decoder.init()/init_filter() failed, fragments[fragment_id] is a shallow copy of tmp_ffmpeg_data whose
+	// pointers were just freed; drop it so that deinit() does not free them (and touch the quit streams) again
+	fragments.erase(fragment_id);
 	decoder.deinit_filter();
 	for (auto stream : streams) {
+		stream->close_local(); // a local stream's file is closed before the caller may drop its playback lease
 		stream->quit_request = true;
 	}
 	return result;
@@ -171,6 +186,46 @@ cleanup:
 Result_with_string NetworkMultipleDecoder::init(std::string both_url, NetworkStreamDownloader &downloader,
                                                 int fragment_len, bool adjust_timestamp, bool request_hw_decoder) {
 	return init(both_url, both_url, downloader, fragment_len, adjust_timestamp, request_hw_decoder);
+}
+Result_with_string NetworkMultipleDecoder::init_local(NetworkStream *video_stream, NetworkStream *audio_stream,
+                                                      NetworkStreamDownloader &downloader, bool request_hw_decoder) {
+	Result_with_string result;
+
+	if (inited) {
+		logger.caution("net/mul-dec", "double init, deiniting...");
+		deinit();
+	}
+
+	initer_stop_request = true;
+	while (!initer_stopping) {
+		usleep(10000);
+	}
+
+	// offline VOD: one fragment, no url, no livestream initer work
+	video_audio_separate = video_stream != audio_stream;
+	is_livestream = false;
+	video_url = audio_url = both_url = "";
+	this->fragment_len = -1;
+	this->downloader = &downloader;
+	error_count.clear();
+	this->adjust_timestamp = false;
+
+	if (request_hw_decoder) {
+		init_mvd();
+	}
+
+	std::vector<NetworkStream *> streams = {video_stream};
+	if (video_audio_separate) {
+		streams.push_back(audio_stream);
+	}
+	for (auto stream : streams) {
+		downloader.add_stream(stream); // owner from now on: deleted by the downloader after quit_request
+	}
+	decoder.interrupt = false;
+	NetworkDecoderFFmpegIOData tmp_ffmpeg_data;
+	result = video_audio_separate ? tmp_ffmpeg_data.init(video_stream, audio_stream, &decoder)
+	                              : tmp_ffmpeg_data.init(video_stream, &decoder);
+	return publish_first_fragment(result, tmp_ffmpeg_data, 0, streams, request_hw_decoder);
 }
 
 void NetworkMultipleDecoder::check_filter_update() {
@@ -183,6 +238,12 @@ void NetworkMultipleDecoder::check_filter_update() {
 
 NetworkMultipleDecoder::PacketType NetworkMultipleDecoder::next_decode_type() {
 	PacketType res = decoder.next_decode_type();
+	if (res == PacketType::ERROR && is_livestream) {
+		// Livestreams keep their pre-patch behaviour (move on to the next fragment); automatic
+		// recovery is scoped to ordinary VOD. The evidence stays readable via get_last_failure().
+		res = PacketType::EoF;
+		live_failure_pending = true;
+	}
 	if (res == PacketType::EoF) {
 		while (!initer_exit_request && !interrupt && seq_using + 1 < seq_num) {
 			fragments_lock.lock();

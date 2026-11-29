@@ -3,8 +3,10 @@
 #include <map>
 #include <string>
 #include <3ds.h>
+#include <cstdio>
 #include "system/libctru_wrapper.hpp"
 #include "network_io.hpp"
+#include "playback_diag.hpp"
 
 // one instance per one url (once constructed, the url is not changeable)
 struct NetworkStream {
@@ -38,11 +40,38 @@ struct NetworkStream {
 	bool livestream_private = false;
 	bool read_dead_tried = false;
 
+	// --- playback diagnostics (see playback_diag.hpp) ---
+	// Write-once first failure + seek / length metadata. Writers: downloader thread and the decoder
+	// io callbacks; reader: decode thread (snapshot). Guarded by its own leaf lock (no IO inside),
+	// so the std::string inside the record is never read while another thread writes it.
+	struct EvidenceLock : playback_diag::Lock {
+		Mutex m;
+		void lock() override { m.lock(); }
+		void unlock() override { m.unlock(); }
+	};
+	EvidenceLock evidence_lock;
+	playback_diag::StreamEvidence evidence{evidence_lock};
+	bool content_length_checked = false; // downloader thread only
+
+	// Local-file backend (offline playback of an SD download, DOWNLOADS_OFFLINE_BRIEF.md): the whole content is
+	// available from `local_file`, nothing is ever downloaded for this stream (the downloader thread skips it), and
+	// reads go to the file under downloaded_data_lock. The object is owned like a network stream (deleted by its
+	// NetworkStreamDownloader after quit_request), but the file itself is closed synchronously by close_local() on the
+	// decoding thread when the decoder lets go of the stream, so the player's playback lease can end right after.
+	bool local = false;
+	FILE *local_file = NULL; // NULL once closed
+	// NULL + *error when the file cannot be opened or its size differs from expected_len (truncated / replaced)
+	static NetworkStream *open_local(const std::string &path, u64 expected_len, std::string *error);
+	void close_local(); // idempotent; no-op for network streams
+	~NetworkStream();
+
 	// if `whole_download` is true, it will not use Range request but download the whole content at once (used for
 	// livestreams)
 	NetworkStream(std::string url, int64_t len, bool whole_download, NetworkSessionList *session_list)
 	    : url(url), len(len < 0 ? 0 : len), block_num(get_block_num(this->len)), whole_download(whole_download),
 	      session_list(session_list) {}
+	NetworkStream(const NetworkStream &) = delete;
+	NetworkStream &operator=(const NetworkStream &) = delete;
 
 	double get_download_percentage();
 	std::vector<double> get_buffering_progress_bar(int res_len);

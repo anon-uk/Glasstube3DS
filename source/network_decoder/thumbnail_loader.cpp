@@ -1,6 +1,8 @@
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "thumbnail_loader.hpp"
+#include "util/freeze_diag.hpp"
+#include "downloads/downloads_app.hpp"
 #include <set>
 #include <map>
 #include <queue>
@@ -38,6 +40,7 @@ static int thumbnail_free_time_cnter = 0; // incremented each time when a thumbn
 static std::map<std::string, int> thumbnail_free_time;
 
 #define THUMBNAIL_CACHE_MAX 300 // 4 KB * 300 = 1.2 MB
+#define LOCAL_TILE_W 64          // r16: drawn width of a download's list tile (scenes/downloads.cpp row, 64 x 36)
 
 struct URLStatus {
 	std::set<int> handles;
@@ -262,6 +265,8 @@ static std::vector<u8> http_get(const std::string &url, int &status_code) {
 
 static bool should_be_running = true;
 void thumbnail_downloader_thread_func(void *arg) {
+	freeze_diag::register_thread(freeze_diag::THUMBNAIL);
+	freeze_diag::phase("thumb:loop");
 	while (should_be_running) {
 		resource_lock.lock();
 		struct Item {
@@ -313,7 +318,17 @@ void thumbnail_downloader_thread_func(void *arg) {
 		std::vector<int> uncached_index_list;
 		std::vector<int> cached_index_list;
 		for (size_t i = 0; i < download_list.size(); i++) {
-			if (thumbnail_cache.count(download_list[i].url)) {
+			std::string local_id;
+			bool large = false;
+			if (Downloads_parse_thumbnail_key(download_list[i].url, &local_id, &large)) {
+				// r14: a download's saved thumbnail, read from the SD card (bounded, validated); never the network
+				bool ok = Downloads_read_thumbnail(local_id, &results[i].data);
+				results[i].status_code = ok ? 0 : 404; // a missing / invalid file is final: the tile stays neutral
+				if (!ok) {
+					results[i].data.clear();
+				}
+				cached_index_list.push_back(i);
+			} else if (thumbnail_cache.count(download_list[i].url)) {
 				results[i].status_code = 0; // cached
 				results[i].data = thumbnail_cache[download_list[i].url];
 				cached_index_list.push_back(i);
@@ -331,7 +346,12 @@ void thumbnail_downloader_thread_func(void *arg) {
 			if (res.data.size()) {
 				decoded_data = Image_decode(&res.data[0], res.data.size(), &w, &h);
 			}
-			if (decoded_data) {
+			std::string local_id;
+			bool local_large = false;
+			bool local = Downloads_parse_thumbnail_key(info.url, &local_id, &local_large);
+			// r14: only the small list images are byte-cached (the hero's 320x180 image and SD files are not)
+			bool cacheable = !local && info.type != ThumbnailType::VIDEO_PREVIEW;
+			if (decoded_data && cacheable) {
 				// update cache
 				resource_lock.lock();
 				if (thumbnail_cache.size() >= THUMBNAIL_CACHE_MAX) {
@@ -356,14 +376,43 @@ void thumbnail_downloader_thread_func(void *arg) {
 					logger.warning("tloader", "over caching : " + std::to_string(thumbnail_cache.size()));
 				}
 				resource_lock.unlock();
-
+			}
+			if (decoded_data) {
 				// some special operations on the picture here (it shouldn't be here but...)
 				// for video thumbnail, crop to 16:9
-				if (info.type == ThumbnailType::VIDEO_THUMBNAIL && h > w * 9 / 16 + 1) {
+				if ((info.type == ThumbnailType::VIDEO_THUMBNAIL || info.type == ThumbnailType::VIDEO_PREVIEW) &&
+				    h > w * 9 / 16 + 1) {
 					int new_h = w * 9 / 16;
 					int vertical_offset = (h - new_h) / 2;
 					memmove(decoded_data, decoded_data + vertical_offset * w * 2, new_h * w * 2);
 					h = new_h;
+				}
+				// r14: a download's list tile uses a downscaled copy. r16: area-averaged to the tile's drawn width
+				// (64 px, the Downloads row; the offline mini-player draws it at 58 px), so the GPU samples it about
+				// 1:1 instead of minifying a 106 px copy ~0.6x with bilinear taps that skip texels (blocky edges).
+				// 320x180 (mqdefault) -> exact 5x5 boxes -> 64x36; other sizes get fractional box weights.
+				if (local && !local_large && info.type != ThumbnailType::ICON && w > LOCAL_TILE_W) {
+					int nw = LOCAL_TILE_W, nh = std::max(1, (h * LOCAL_TILE_W + w / 2) / w);
+					u16 *px = (u16 *)decoded_data; // RGB565; in place: output pixel i only reads source pixels >= i
+					for (int y = 0; y < nh; y++) {
+						// output (x, y) averages the source box [x * w, (x + 1) * w) x [y * h, (y + 1) * h) in units scaled
+						// by (nw, nh); source pixel (sx, sy) covers [sx * nw, (sx + 1) * nw) x [sy * nh, (sy + 1) * nh)
+						for (int x = 0; x < nw; x++) {
+							u32 r = 0, g = 0, b = 0, total = 0;
+							for (int sy = y * h / nh; sy < std::min(h, ((y + 1) * h + nh - 1) / nh); sy++) {
+								u32 wy = std::min((sy + 1) * nh, (y + 1) * h) - std::max(sy * nh, y * h);
+								for (int sx = x * w / nw; sx < std::min(w, ((x + 1) * w + nw - 1) / nw); sx++) {
+									u32 wx = std::min((sx + 1) * nw, (x + 1) * w) - std::max(sx * nw, x * w);
+									u16 p = px[sy * w + sx];
+									r += (p >> 11) * wx * wy, g += (p >> 5 & 63) * wx * wy, b += (p & 31) * wx * wy;
+									total += wx * wy;
+								}
+							}
+							px[y * nw + x] = (u16)((r + total / 2) / total << 11 | (g + total / 2) / total << 5 |
+							                       (b + total / 2) / total);
+						}
+					}
+					w = nw, h = nh;
 				}
 				// channel icon : round
 				// with alpha mask
@@ -415,6 +464,7 @@ void thumbnail_downloader_thread_func(void *arg) {
 					logger.error("thumb-dl", "out of linearmem");
 				} else {
 					result = Draw_set_texture_data(&result_image, decoded_data, w, h, texture_w, texture_h, format);
+					bool stored = false;
 					if (result.code != 0) {
 						logger.error("thumb-dl", "Draw_set_texture_data() failed");
 					} else {
@@ -422,8 +472,12 @@ void thumbnail_downloader_thread_func(void *arg) {
 						if (requested_urls.count(info.url)) { // in case the request is cancelled while downloading
 							requested_urls[info.url].is_loaded = true;
 							requested_urls[info.url].data = {w, h, texture_w, texture_h, result_image};
+							stored = true;
 						}
 						resource_lock.unlock();
+					}
+					if (!stored) { // r14: cancelled during the decode (or not filled): nobody else would free it
+						Draw_c2d_image_free(result_image);
 					}
 				}
 				free(decoded_data);
@@ -433,7 +487,7 @@ void thumbnail_downloader_thread_func(void *arg) {
 				if (requested_urls.count(info.url)) {
 					requested_urls[info.url].is_loaded = false;
 					requested_urls[info.url].error = true;
-					if (res.status_code / 100 != 4 && res.status_code / 100 != 2) {
+					if (!local && res.status_code / 100 != 4 && res.status_code / 100 != 2) { // SD files: no retry
 						requested_urls[info.url].waiting_retry = true;
 						requested_urls[info.url].next_retry = time(NULL) + 3;
 					} else {

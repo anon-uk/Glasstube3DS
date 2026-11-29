@@ -35,14 +35,15 @@ struct ViewReferenceView : public View {
 		return this;
 	}
 
+	// r14: the subview sits where the holder is placed (the player's sheet body starts at y 66, not 0)
 	void draw_() const override {
 		if (subview) {
-			subview->draw();
+			subview->draw(x0, y0);
 		}
 	}
 	void update_(Hid_info key) override {
 		if (subview) {
-			subview->update(key);
+			subview->update(key, x0, y0);
 		}
 	}
 };
