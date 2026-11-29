@@ -12,6 +12,7 @@ Glasstube is a fork of [OpenTube](https://github.com/krsvc/OpenTube), which is a
 
 - 720p on New 3DS (experimental, hardware decoder). The New 3DS decoder is reported to reach about 20 fps at 720p, so 480p is the recommended quality.
 - Faster video frame upload to the GPU, zero-copy hardware decoding when memory allows, and frame upload on core 3 of the New 3DS.
+- Audio is decoded on its own thread, so the video decode thread only feeds the video decoder.
 - Material 3 Expressive themes (M3 Dark is the default, M3 Light) with rounder shapes. OpenTube's four themes are still there.
 - Installs as its own title next to OpenTube and FourthTube. On first start it copies your OpenTube data (`/3ds/opentube/`) once to `/3ds/Glasstube/`.
 - The top screen uses the 800 px wide mode on every model except the original 2DS. This was already on in FourthTube.

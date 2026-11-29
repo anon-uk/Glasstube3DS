@@ -305,6 +305,12 @@ static void send_change_video_request_wo_lock(std::string url, bool update_playe
                                               unsigned recovery_generation = 0);
 
 static void load_video_page(void *);
+// Glasstube audio worker (defined before decode_thread)
+namespace audio_worker {
+extern Thread thread;
+void init();
+void thread_func(void *);
+} // namespace audio_worker
 static void load_more_comments(void *);
 static void load_more_suggestions(void *);
 static void load_more_replies(void *);
@@ -703,6 +709,15 @@ debug_info_view =
 	    livestream_initer_thread = threadCreate(livestream_initer_thread_func, &network_decoder, DEF_STACKSIZE,
 	                                            DEF_THREAD_PRIORITY_NORMAL, 1, false);
     }
+    // Glasstube: audio decoding runs on its own thread (core 3 on New 3DS when free, else core 0), above the frame
+    // upload in priority so sound never waits for video
+    audio_worker::init();
+    audio_worker::thread = threadCreate(audio_worker::thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH,
+                                        var_core3_available ? 3 : 0, false);
+    if (!audio_worker::thread) {
+	    audio_worker::thread =
+	        threadCreate(audio_worker::thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH, 0, false);
+    }
     stream_downloader_thread = threadCreate(network_downloader_thread, &stream_downloader, DEF_STACKSIZE,
                                             DEF_THREAD_PRIORITY_NORMAL, 0, false);
 
@@ -817,6 +832,11 @@ debug_info_view =
 	    network_decoder.request_thread_exit();
 	    logger.info(DEF_SAPP0_EXIT_STR, "threadJoin()...", threadJoin(vid_decode_thread, time_out));
 	    logger.info(DEF_SAPP0_EXIT_STR, "threadJoin()...", threadJoin(vid_convert_thread, time_out));
+	    if (audio_worker::thread) {
+		    logger.info(DEF_SAPP0_EXIT_STR, "threadJoin()...", threadJoin(audio_worker::thread, time_out));
+		    threadFree(audio_worker::thread);
+		    audio_worker::thread = NULL;
+	    }
 	    logger.info(DEF_SAPP0_EXIT_STR, "threadJoin()...", threadJoin(stream_downloader_thread, time_out));
 	    logger.info(DEF_SAPP0_EXIT_STR, "threadJoin()...", threadJoin(livestream_initer_thread, time_out));
 	    threadFree(vid_decode_thread);
@@ -3320,6 +3340,114 @@ debug_info_view =
 	    bool hw = var_is_new3ds && (audio_only_mode || !separate || p.quality >= 360);
 	    return network_decoder.init_local(video, audio, stream_downloader, hw);
     }
+    // ---- Glasstube audio worker -------------------------------------------------------------------------------
+    // The decode thread only demuxes audio (take_audio_packet) and queues the packets; this thread decodes them
+    // (AAC + tempo/EQ filter + resample) and feeds the speaker on another core, so the decode thread spends its time
+    // on video and the hardware decoder. worker_lock is held for each packet (decode + speaker add); the decode thread
+    // takes it (audio_worker_hold) around seek and teardown after bumping the generation, which makes the worker drop
+    // anything it decoded for the old position.
+    namespace audio_worker {
+    Thread thread = NULL;
+    LightLock queue_lock;
+    LightLock worker_lock;
+    std::deque<AVPacket *> queue;
+    volatile u32 generation = 0;
+    volatile int channels = 2;
+    volatile bool held = false;
+    constexpr size_t MAX_QUEUED = 48;
+
+    void init() {
+	    LightLock_Init(&queue_lock);
+	    LightLock_Init(&worker_lock);
+    }
+    size_t queued() {
+	    LightLock_Lock(&queue_lock);
+	    size_t n = queue.size();
+	    LightLock_Unlock(&queue_lock);
+	    return n;
+    }
+    void drop_queued() {
+	    LightLock_Lock(&queue_lock);
+	    for (auto p : queue) {
+		    av_packet_free(&p);
+	    }
+	    queue.clear();
+	    LightLock_Unlock(&queue_lock);
+    }
+    // decode thread: stop the worker touching the decoder / speaker; queued packets are discarded
+    void hold() {
+	    if (held) {
+		    return;
+	    }
+	    generation++;
+	    drop_queued();
+	    LightLock_Lock(&worker_lock);
+	    held = true;
+    }
+    void release() {
+	    if (held) {
+		    held = false;
+		    LightLock_Unlock(&worker_lock);
+	    }
+    }
+    // decode thread: queue one packet (waits while the queue is full, like the old blocking speaker add)
+    template <class StillWanted> void push(AVPacket *packet, StillWanted still_wanted) {
+	    while (queued() >= MAX_QUEUED && still_wanted()) {
+		    usleep(5000);
+	    }
+	    if (!still_wanted()) {
+		    av_packet_free(&packet);
+		    return;
+	    }
+	    LightLock_Lock(&queue_lock);
+	    queue.push_back(packet);
+	    LightLock_Unlock(&queue_lock);
+    }
+    void thread_func(void *) {
+	    logger.info(DEF_SAPP0_DECODE_THREAD_STR, "Audio worker started.");
+	    while (vid_thread_run) {
+		    LightLock_Lock(&worker_lock);
+		    AVPacket *packet = NULL;
+		    LightLock_Lock(&queue_lock);
+		    if (!queue.empty()) {
+			    packet = queue.front();
+			    queue.pop_front();
+		    }
+		    u32 gen = generation;
+		    LightLock_Unlock(&queue_lock);
+		    if (!packet) {
+			    LightLock_Unlock(&worker_lock);
+			    usleep(3000);
+			    continue;
+		    }
+		    int size = 0;
+		    u8 *audio = NULL;
+		    double pos = 0;
+		    TickCounter counter;
+		    osTickCounterStart(&counter);
+		    Result_with_string result = network_decoder.decode_audio_packet(packet, &size, &audio, &pos);
+		    osTickCounterUpdate(&counter);
+		    vid_audio_time = osTickCounterRead(&counter); // debug overlay
+		    if (result.code == 0 && audio) {
+			    while (vid_thread_run && gen == generation) {
+				    if (Util_speaker_add_buffer(0, channels, audio, size, pos).code == 0) {
+					    break;
+				    }
+				    usleep(10000);
+			    }
+		    } else if (result.code != 0 && result.code != DEF_ERR_NEED_MORE_INPUT) {
+			    logger.error(DEF_SAPP0_DECODE_THREAD_STR,
+			                 "audio worker decode..." + result.string + result.error_description, result.code);
+		    }
+		    free(audio);
+		    LightLock_Unlock(&worker_lock);
+	    }
+	    drop_queued();
+	    logger.info(DEF_SAPP0_DECODE_THREAD_STR, "Audio worker exit.");
+	    threadExit(0);
+    }
+    } // namespace audio_worker
+
     static void decode_thread(void *arg) {
 	    logger.info(DEF_SAPP0_DECODE_THREAD_STR, "Thread started.");
 	    freeze_diag::register_thread(freeze_diag::DECODE);
@@ -3486,6 +3614,7 @@ debug_info_view =
 					    // bitrate = tmp.bitrate;
 					    vid_sample_rate = tmp.sample_rate;
 					    ch = tmp.ch;
+					    audio_worker::channels = ch;
 					    vid_audio_format = tmp.format_name;
 					    vid_duration = tmp.duration;
 				    }
@@ -3525,6 +3654,7 @@ debug_info_view =
 			    while (vid_play_request && !should_suspend_decoding) {
 				    if (vid_seek_request && !vid_change_video_request) {
 					    network_waiting_status = "Seeking";
+					    audio_worker::hold(); // nothing decoded for the old position reaches the speaker
 					    Util_speaker_clear_buffer(0);
 					    network_decoder_critical_lock.lock(); // the converter thread is now suspended
 					    fps_hooks::dec_generation_bump();
@@ -3553,6 +3683,7 @@ debug_info_view =
 					    }
 					    fps_hooks::dec_generation_bump();
 					    network_decoder_critical_lock.unlock();
+					    audio_worker::release();
 					    if (eof_reached) {
 						    vid_pausing = false; // if it was stuck at the end of the video, resume playing after seek
 					    }
@@ -3609,7 +3740,8 @@ debug_info_view =
 				    if (type == NetworkMultipleDecoder::PacketType::EoF) {
 					    // wait for the audio buffer to be empty
 					    if (audio_only_mode) {
-						    while (!Util_speaker_is_buffer_empty(0) && vid_play_request && !vid_seek_request &&
+						    while ((audio_worker::queued() || !Util_speaker_is_buffer_empty(0)) && vid_play_request &&
+						           !vid_seek_request &&
 						           !vid_change_video_request) {
 							    usleep(100000);
 						    }
@@ -3643,47 +3775,13 @@ debug_info_view =
 				    }
 
 				    if (type == NetworkMultipleDecoder::PacketType::AUDIO) {
-					    double pos;
-					    u8 *audio = NULL;
-					    osTickCounterUpdate(&counter0);
-					    result = network_decoder.decode_audio(&audio_size, &audio, &pos);
-					    osTickCounterUpdate(&counter0);
-					    vid_audio_time = osTickCounterRead(&counter0);
-					    fps_hooks::aud_decoded(result.code, vid_audio_time);
-
-					    if (result.code == 0) {
-						    fps_hooks::aud_add_begin(audio, audio_size, ch);
-						    while (true) {
-							    result = Util_speaker_add_buffer(0, ch, audio, audio_size, pos);
-							    if (result.code == 0 || !vid_play_request || vid_seek_request ||
-							        vid_change_video_request) {
-								    break;
-							    }
-							    // Util_log_save(DEF_SAPP0_DECODE_THREAD_STR, "audio queue full");
-							    fps_hooks::aud_add_retry(result.code);
-
-							    usleep(10000);
-						    }
-						    if (result.code == 0) {
-							    fps_hooks::aud_added(audio_size);
-						    }
-						    free(audio);
-						    audio = NULL;
-					    } else if (result.code != DEF_ERR_NEED_MORE_INPUT) { // ignore NEED_MORE_INPUT error
-						    logger.error(DEF_SAPP0_DECODE_THREAD_STR,
-						                 "Util_audio_decoder_decode()..." + result.string + result.error_description,
-						                 result.code);
-						    if (!decode_error_noted) { // once per video, informational
-							    decode_error_noted = true;
-							    playback_diag::FailureRecord rec;
-							    rec.cause = playback_diag::Cause::DECODE_ERROR;
-							    rec.stream = playback_diag::StreamId::AUDIO;
-							    rec.ffmpeg_code = (int)result.code;
-							    rec.detail = result.error_description;
-							    playback_diag_record(rec, playback_recovery.attempts_used(), vid_current_pos,
-							                         diag_video_id);
-							    playback_diag_log.flush();
-						    }
+					    // Glasstube: decoded by the audio worker on another core (see audio_worker above)
+					    AVPacket *packet = network_decoder.take_audio_packet();
+					    if (packet) {
+						    audio_worker::push(packet, []() {
+							    return vid_play_request && !vid_seek_request && !vid_change_video_request &&
+							           vid_thread_run;
+						    });
 					    }
 				    } else if (type == NetworkMultipleDecoder::PacketType::VIDEO) {
 					    osTickCounterUpdate(&counter0);
@@ -3750,6 +3848,11 @@ debug_info_view =
 			    fps_hooks::dec_generation_bump(); // play loop left (stop / error / change / suspend)
 
 			    freeze_diag::phase("dec:stop_audio");
+			    // let queued audio finish when playback simply ended, then stop the worker before the speaker / decoder go
+			    while (audio_worker::queued() && vid_play_request && !vid_change_video_request && vid_thread_run) {
+				    usleep(10000);
+			    }
+			    audio_worker::hold();
 			    while (Util_speaker_is_playing(0) && vid_play_request) {
 				    usleep(10000);
 			    }
@@ -3764,6 +3867,7 @@ debug_info_view =
 			    network_decoder_critical_lock.lock(); // the converter thread is now suspended
 			    network_decoder.deinit();
 			    network_decoder_critical_lock.unlock();
+			    audio_worker::release();
 			    freeze_diag::phase("dec:after_deinit");
 
 			    var_need_refresh = true;

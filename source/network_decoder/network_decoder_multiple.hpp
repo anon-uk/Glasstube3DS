@@ -160,6 +160,13 @@ class NetworkMultipleDecoder {
 		return res;
 	}
 
+	// Glasstube audio worker: the decode thread takes packets, the worker decodes them (filter updates applied there)
+	AVPacket *take_audio_packet() { return decoder.take_audio_packet(); }
+	Result_with_string decode_audio_packet(AVPacket *packet, int *size, u8 **data, double *cur_pos) {
+		check_filter_update();
+		return decoder.decode_audio_packet(packet, size, data, cur_pos);
+	}
+
 	// get the previously decoded video frame raw data
 	// the pointer stored in *data should NOT be freed
 	Result_with_string get_decoded_video_frame(int width, int height, u8 **data, double *cur_pos) {

@@ -314,6 +314,10 @@ class NetworkDecoder {
 	// if return.code == 0, *data is a malloced pointer and should be freed
 	// otherwise, *data is untouched
 	Result_with_string decode_audio(int *size, u8 **data, double *cur_pos);
+	// Glasstube: decode_audio() split for the audio worker: take (decode thread) / decode (any thread, one at a time;
+	// frees the packet). take returns NULL when no packet is buffered.
+	AVPacket *take_audio_packet();
+	Result_with_string decode_audio_packet(AVPacket *packet, int *size, u8 **data, double *cur_pos);
 
 	// get the previously decoded video frame raw data
 	// the pointer stored in *data should NOT be freed

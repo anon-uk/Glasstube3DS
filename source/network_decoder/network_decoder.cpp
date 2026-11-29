@@ -1229,16 +1229,33 @@ Result_with_string NetworkDecoder::decode_video(int *width, int *height, bool *k
 	return result;
 }
 Result_with_string NetworkDecoder::decode_audio(int *size, u8 **data, double *cur_pos) {
-	int ffmpeg_result = 0;
-	Result_with_string result;
-	*size = 0;
-
-	if (packet_buffer[AUDIO].empty()) {
+	AVPacket *packet = take_audio_packet();
+	if (!packet) {
+		Result_with_string result;
+		*size = 0;
 		result.code = DEF_ERR_NEED_MORE_INPUT;
 		return result;
 	}
+	return decode_audio_packet(packet, size, data, cur_pos);
+}
 
-	AVPacket *packet_read = packet_buffer[AUDIO][0];
+// Glasstube: the demux half of decode_audio(), run on the decode thread; the packet is decoded by
+// decode_audio_packet() (the player's audio worker), which may run on another core
+AVPacket *NetworkDecoder::take_audio_packet() {
+	if (packet_buffer[AUDIO].empty()) {
+		return NULL;
+	}
+	AVPacket *packet = packet_buffer[AUDIO][0];
+	packet_buffer[AUDIO].pop_front();
+	while (!packet_buffer[AUDIO].size() && read_packet(is_av_separate() ? AUDIO : BOTH).code == 0)
+		;
+	return packet;
+}
+
+Result_with_string NetworkDecoder::decode_audio_packet(AVPacket *packet_read, int *size, u8 **data, double *cur_pos) {
+	int ffmpeg_result = 0;
+	Result_with_string result;
+	*size = 0;
 
 	AVFrame *cur_frame = av_frame_alloc();
 	if (!cur_frame) {
@@ -1276,9 +1293,6 @@ ffmpeg_fail:
 
 cleanup:
 	av_packet_free(&packet_read);
-	packet_buffer[AUDIO].pop_front();
-	while (!packet_buffer[AUDIO].size() && read_packet(is_av_separate() ? AUDIO : BOTH).code == 0)
-		;
 	av_frame_free(&cur_frame);
 	return result;
 }
