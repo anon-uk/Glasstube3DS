@@ -16,6 +16,7 @@
 #include "scene_switcher.hpp"
 #include "network_decoder/thumbnail_loader.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>

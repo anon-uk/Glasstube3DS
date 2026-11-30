@@ -74,7 +74,7 @@ bool DownloadManager::hold_work_locked(std::string *message) {
 	}
 	if (cfg.work_admit && !cfg.work_admit()) {
 		if (message) {
-			*message = "An Glasstube update is being installed. Try again when it has finished.";
+			*message = "A Glasstube update is being installed. Try again when it has finished.";
 		}
 		return false;
 	}

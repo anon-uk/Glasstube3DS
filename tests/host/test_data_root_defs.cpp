@@ -14,21 +14,21 @@ int main() {
 		}
 	};
 #ifdef DEF_DIAG_BUILD
-	printf("OpenTube (diag) build: DEF_MAIN_DIR=%s\n", (DEF_MAIN_DIR).c_str());
-	check(DEF_MAIN_DIR == "/3ds/opentube/", "OpenTube saves under /3ds/opentube/ (got " + DEF_MAIN_DIR + ")");
-	check(DEF_PLAYBACK_DIAG_LOG_PATH == "/3ds/opentube/playback_diag.log", "diagnostic log under the new root");
+	printf("Glasstube (diag) build: DEF_MAIN_DIR=%s\n", (DEF_MAIN_DIR).c_str());
+	check(DEF_MAIN_DIR == "/3ds/Glasstube/", "Glasstube saves under /3ds/Glasstube/ (got " + DEF_MAIN_DIR + ")");
+	check(DEF_PLAYBACK_DIAG_LOG_PATH == "/3ds/Glasstube/playback_diag.log", "diagnostic log under the new root");
 #ifdef DEF_PREDECESSOR_MAIN_DIR
-	check(DEF_PREDECESSOR_MAIN_DIR == "/3ds/FourthTubeTest/", "migration reads only /3ds/FourthTubeTest/");
+	check(DEF_PREDECESSOR_MAIN_DIR == "/3ds/opentube/", "migration reads only /3ds/opentube/");
 #else
 	check(false, "DEF_PREDECESSOR_MAIN_DIR defined");
 #endif
 #ifdef DEF_DATA_ROOT_STAGE_DIR
-	check(DEF_DATA_ROOT_STAGE_DIR == "/3ds/opentube.partial/", "partial output in /3ds/opentube.partial/");
+	check(DEF_DATA_ROOT_STAGE_DIR == "/3ds/Glasstube.partial/", "partial output in /3ds/Glasstube.partial/");
 #else
 	check(false, "DEF_DATA_ROOT_STAGE_DIR defined");
 #endif
-	check(OPENTUBE_VERSION_MINOR == 16 && OPENTUBE_VERSION_MICRO == 2, "fallback version 0.16.2");
-	check(((OPENTUBE_VERSION_MINOR << 10) | OPENTUBE_VERSION_MICRO) == 16386, "CIA title version 16386");
+	check(OPENTUBE_VERSION_MINOR == 2 && OPENTUBE_VERSION_MICRO == 1, "fallback version 0.2.1");
+	check(((OPENTUBE_VERSION_MINOR << 10) | OPENTUBE_VERSION_MICRO) == 2049, "CIA title version 2049");
 #else
 	printf("upstream build: DEF_MAIN_DIR=%s\n", (DEF_MAIN_DIR).c_str());
 	check(DEF_MAIN_DIR == "/3ds/FourthTube/", "plain upstream make keeps /3ds/FourthTube/");

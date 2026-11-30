@@ -100,7 +100,7 @@ class NetworkStreamDownloader {
 	Mutex streams_lock;
 	std::vector<NetworkStream *> streams;
 
-	bool thread_exit_requested = false;
+	volatile bool thread_exit_requested = false;
 
   public:
 	NetworkStreamDownloader() = default;

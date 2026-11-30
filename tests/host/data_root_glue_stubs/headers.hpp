@@ -204,9 +204,9 @@ void Menu_exit();
 
 // definitions used by the extracted code (data root macros point into the fixture SD card)
 extern std::string g_sd;
-#define DEF_MAIN_DIR (g_sd + std::string("/3ds/opentube/"))
-#define DEF_PREDECESSOR_MAIN_DIR (g_sd + std::string("/3ds/FourthTubeTest/"))
-#define DEF_DATA_ROOT_STAGE_DIR (g_sd + std::string("/3ds/opentube.partial/"))
+#define DEF_MAIN_DIR (g_sd + std::string("/3ds/Glasstube/"))
+#define DEF_PREDECESSOR_MAIN_DIR (g_sd + std::string("/3ds/opentube/"))
+#define DEF_DATA_ROOT_STAGE_DIR (g_sd + std::string("/3ds/Glasstube.partial/"))
 #define DEF_CURRENT_APP_VER (std::string) "Beta 34.1 Test"
 #define DEF_MENU_INIT_STR (std::string) "Menu/Init"
 #define DEF_MENU_EXIT_STR (std::string) "Menu/Exit"

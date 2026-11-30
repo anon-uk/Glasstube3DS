@@ -95,10 +95,14 @@ std::vector<u8> NetworkStream::get_data(u64 start, u64 size) {
 	std::vector<u8> res;
 
 	downloaded_data_lock.lock();
+	// Glasstube: a block can be evicted by set_data() (downloader thread) between the caller's is_data_available()
+	// and this call. That used to hit my_assert() (a deliberate data abort = app crash). Return the contiguous prefix
+	// that is still cached; the reader waits for the rest.
 	auto itr = downloaded_data.find(start_block);
-	my_assert(itr != downloaded_data.end());
 	for (u64 block = start_block; block <= end_block; block++) {
-		my_assert(itr->first == block);
+		if (itr == downloaded_data.end() || itr->first != block) {
+			break;
+		}
 		u64 cur_l = std::max(start, block * BLOCK_SIZE) - block * BLOCK_SIZE;
 		u64 cur_r = std::min(end + 1, (block + 1) * BLOCK_SIZE) - block * BLOCK_SIZE;
 		res.insert(res.end(), itr->second.begin() + cur_l, itr->second.begin() + cur_r);
@@ -213,6 +217,23 @@ static std::string remove_url_parameter(const std::string &url, const std::strin
 }
 
 #define LOG_THREAD_STR "net/dl"
+// Glasstube: HTTP replies worth retrying (the server or a proxy had a moment) instead of killing the stream, which
+// forced a full page reload. 403 / 404 / 410 (expired or invalid URL) still fail at once so recovery refreshes it.
+static bool is_transient_http_status(int code) {
+	return code == 408 || code == 425 || code == 429 || (code >= 500 && code <= 599);
+}
+// waits 0.3 s, 0.6 s, 1.2 s ... for retry `attempt` (0-based), returning early on exit / quit
+static void retry_backoff(int attempt, volatile bool &exit_requested, NetworkStream *stream) {
+	if (attempt < 0) {
+		attempt = 0;
+	}
+	if (attempt > 4) {
+		attempt = 4;
+	}
+	for (int waited = 0; waited < (300 << attempt) && !exit_requested && !stream->quit_request; waited += 20) {
+		usleep(20000);
+	}
+}
 void NetworkStreamDownloader::downloader_thread() {
 	while (!thread_exit_requested) {
 		size_t cur_stream_index =
@@ -372,10 +393,11 @@ void NetworkStreamDownloader::downloader_thread() {
 			// forward buffer window) instead of one 256 KiB block per request: each request costs a round trip plus
 			// the server's time to first byte, which dominated throughput on 3DS Wi-Fi.
 			u64 run_blocks = 1;
+			u64 max_run = var_is_new3ds ? MAX_RUN_BLOCKS : 2;
 			if (cur_stream->ready && cur_stream->len) {
 				int forward_buffer_block_num = std::max<int>(2, (MAX_CACHE_BLOCKS - 1) * var_forward_buffer_ratio);
 				u64 window_end = read_heads[cur_stream_index] / BLOCK_SIZE + forward_buffer_block_num;
-				while (run_blocks < MAX_RUN_BLOCKS && block_reading + run_blocks < cur_stream->block_num &&
+				while (run_blocks < max_run && block_reading + run_blocks < cur_stream->block_num &&
 				       block_reading + run_blocks < window_end &&
 				       !cur_stream->downloaded_data.count(block_reading + run_blocks)) {
 					run_blocks++;
@@ -459,6 +481,8 @@ void NetworkStreamDownloader::downloader_thread() {
 					                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
 					                                  cur_stream->len, "size discrepancy");
 					if (cur_stream->retry_cnt_left) {
+						retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
+						              cur_stream);
 						cur_stream->retry_cnt_left--;
 					} else {
 						cur_stream->error = true;
@@ -481,19 +505,21 @@ void NetworkStreamDownloader::downloader_thread() {
 				cur_stream->evidence.note_failure(playback_diag::Cause::HTTP_STATUS, result.status_code, start,
 				                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
 				                                  cur_stream->len, "");
-				cur_stream->error = true;
+				if (is_transient_http_status(result.status_code) && cur_stream->retry_cnt_left) {
+					retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
+					              cur_stream);
+					cur_stream->retry_cnt_left--;
+				} else {
+					cur_stream->error = true;
+				}
 			} else {
 				logger.error("net/dl", "access failed : " + result.error);
 				cur_stream->evidence.note_failure(playback_diag::Cause::TRANSPORT, 0, start, end - 1, expected_len,
 				                                  0, cur_stream->read_head, cur_stream->len, result.error);
 				if (cur_stream->retry_cnt_left) {
 					// Glasstube: back off (0.3 s, 0.6 s, 1.2 s) so a short Wi-Fi drop does not use up every retry
-					int attempt = NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left;
-					for (int waited = 0; waited < (300 << attempt) && !thread_exit_requested &&
-					                     !cur_stream->quit_request;
-					     waited += 20) {
-						usleep(20000);
-					}
+					retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
+					              cur_stream);
 					cur_stream->retry_cnt_left--;
 				} else {
 					cur_stream->error = true;

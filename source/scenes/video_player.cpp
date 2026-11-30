@@ -1,10 +1,12 @@
 #include "headers.hpp"
+#include <atomic>
 #include <vector>
 #include <numeric>
 #include <math.h>
 #include <regex>
 
 #include "scenes/video_player.hpp"
+#include "scenes/frame_presenter.hpp"
 #include "scenes/home.hpp"
 #include "ui/overlay.hpp"
 #include "ui/ui.hpp"
@@ -105,64 +107,40 @@ constexpr int VID_TEX_SIZE = 1024;
 // read by the GPU when the convert thread overwrites it.
 namespace present {
 constexpr int SLOTS = 3;
-constexpr double SHOW_LEAD = 0.008;    // a frame drawn now appears at the next vsync (about half a refresh later)
-constexpr double UPLOAD_AHEAD = 0.045; // how far ahead of the audio clock the convert thread uploads
+using State = glasstube::FramePresenter<SLOTS>;
+using Slot = State::Slot;
+constexpr double SHOW_LEAD = State::SHOW_LEAD;
+constexpr double UPLOAD_AHEAD = State::UPLOAD_AHEAD;
 Image_data image[SLOTS];
-struct Slot {
-	double pts = 0;
-	int width = 0, height = 0;
-};
-Slot slot[SLOTS];
+State state; // guarded by `lock`
 LightLock lock;
-int shown = -1;
-int queue[SLOTS];
-int queue_len = 0;
-volatile u32 generation = 0;
 
 void init() { LightLock_Init(&lock); }
-// drop queued frames (seek, new video); a frame being uploaded for the old generation is discarded on publish
+// drop queued frames (seek, new video); a frame being uploaded for the old generation is discarded on publish.
+// The slot the GPU drew last stays reserved until the next pick(), so a reset never frees a texture still in use.
 void reset() {
 	LightLock_Lock(&lock);
-	queue_len = 0;
-	shown = -1;
-	generation++;
+	state.reset();
 	LightLock_Unlock(&lock);
 }
-int acquire() {
-	int res = -1;
+// a free slot and the generation it belongs to, read together (-1: all slots busy)
+int acquire(u32 *gen) {
 	LightLock_Lock(&lock);
-	for (int i = 0; i < SLOTS && res < 0; i++) {
-		bool used = i == shown;
-		for (int q = 0; q < queue_len; q++) {
-			used |= queue[q] == i;
-		}
-		if (!used) {
-			res = i;
-		}
-	}
+	uint32_t g = 0;
+	int res = state.acquire(&g);
 	LightLock_Unlock(&lock);
+	*gen = g;
 	return res;
 }
 void publish(int i, double pts, int width, int height, u32 gen) {
 	LightLock_Lock(&lock);
-	if (gen == generation && queue_len < SLOTS) {
-		slot[i].pts = pts, slot[i].width = width, slot[i].height = height;
-		queue[queue_len++] = i;
-	}
+	state.publish(i, pts, width, height, gen);
 	LightLock_Unlock(&lock);
 }
-// main thread, inside a frame: the slot to draw (-1: none yet); *more: frames still waiting
-int pick(double clock, bool *more) {
+// main thread, inside a frame: the slot to draw (-1: none yet) with a copy of its size / pts; *more: frames waiting
+int pick(double clock, Slot *shown_slot, bool *more) {
 	LightLock_Lock(&lock);
-	if (queue_len && (shown < 0 || clock < 0 || slot[queue[0]].pts <= clock + SHOW_LEAD)) {
-		shown = queue[0];
-		for (int q = 1; q < queue_len; q++) {
-			queue[q - 1] = queue[q];
-		}
-		queue_len--;
-	}
-	*more = queue_len > 0;
-	int res = shown;
+	int res = state.pick(clock, shown_slot, more);
 	LightLock_Unlock(&lock);
 	return res;
 }
@@ -1876,7 +1854,7 @@ debug_info_view =
 	    if (!activity_gate().begin_playback_start()) {
 		    small_resource_lock.unlock();
 		    Util_err_set_error_message("Playback unavailable",
-		                               "An Glasstube update is being installed. Playback is available again when it "
+		                               "A Glasstube update is being installed. Playback is available again when it "
 		                               "has finished.",
 		                               DEF_SAPP0_MAIN_STR);
 		    Util_err_set_error_show_flag(true);
@@ -2018,7 +1996,7 @@ debug_info_view =
 		    // r15b: admitted atomically with the request flag (util/activity_gate.hpp)
 		    if (!activity_gate().admit_playback([]() { vid_change_video_request = true; })) {
 			    Util_err_set_error_message("Playback unavailable",
-			                               "An Glasstube update is being installed. Playback is available again when "
+			                               "A Glasstube update is being installed. Playback is available again when "
 			                               "it has finished.",
 			                               DEF_SAPP0_MAIN_STR);
 			    Util_err_set_error_show_flag(true);
@@ -3253,12 +3231,12 @@ debug_info_view =
 	    if (vid_play_request && network_decoder.ready && !audio_only_mode) {
 		    fps_hooks::render_video_drawn();
 		    bool more = false;
-		    int idx = present::pick(Util_speaker_get_current_timestamp(0, vid_sample_rate), &more);
+		    present::Slot shown;
+		    int idx = present::pick(Util_speaker_get_current_timestamp(0, vid_sample_rate), &shown, &more);
 		    double shown_pts = vid_current_pos;
 		    if (idx >= 0) {
-			    Draw_texture(present::image[idx].c2d, vid_x, vid_y, present::slot[idx].width * vid_zoom,
-			                 present::slot[idx].height * vid_zoom);
-			    shown_pts = present::slot[idx].pts;
+			    Draw_texture(present::image[idx].c2d, vid_x, vid_y, shown.width * vid_zoom, shown.height * vid_zoom);
+			    shown_pts = shown.pts;
 		    }
 		    if (more) {
 			    var_need_refresh = true; // keep drawing every vsync while frames are waiting
@@ -3392,8 +3370,13 @@ debug_info_view =
     Thread thread = NULL;
     LightLock queue_lock;
     LightLock worker_lock;
-    std::deque<AVPacket *> queue;
-    volatile u32 generation = 0;
+    struct Item {
+	    AVPacket *packet;
+	    double ts_offset; // NetworkDecoder::timestamp_offset when the packet was demuxed (livestream fragments)
+    };
+    std::deque<Item> queue;
+    std::atomic<u32> generation{0};
+    std::atomic<bool> in_flight{false};
     volatile int channels = 2;
     volatile bool held = false;
     constexpr size_t MAX_QUEUED = 48;
@@ -3408,10 +3391,11 @@ debug_info_view =
 	    LightLock_Unlock(&queue_lock);
 	    return n;
     }
+    bool busy() { return queued() > 0 || in_flight.load(std::memory_order_acquire); }
     void drop_queued() {
 	    LightLock_Lock(&queue_lock);
-	    for (auto p : queue) {
-		    av_packet_free(&p);
+	    for (auto &item : queue) {
+		    av_packet_free(&item.packet);
 	    }
 	    queue.clear();
 	    LightLock_Unlock(&queue_lock);
@@ -3421,8 +3405,13 @@ debug_info_view =
 	    if (held) {
 		    return;
 	    }
-	    generation++;
-	    drop_queued();
+	    LightLock_Lock(&queue_lock);
+	    generation.fetch_add(1, std::memory_order_acq_rel);
+	    for (auto &item : queue) {
+		    av_packet_free(&item.packet);
+	    }
+	    queue.clear();
+	    LightLock_Unlock(&queue_lock);
 	    LightLock_Lock(&worker_lock);
 	    held = true;
     }
@@ -3433,7 +3422,7 @@ debug_info_view =
 	    }
     }
     // decode thread: queue one packet (waits while the queue is full, like the old blocking speaker add)
-    template <class StillWanted> void push(AVPacket *packet, StillWanted still_wanted) {
+    template <class StillWanted> void push(AVPacket *packet, double ts_offset, StillWanted still_wanted) {
 	    while (queued() >= MAX_QUEUED && still_wanted()) {
 		    usleep(5000);
 	    }
@@ -3442,7 +3431,7 @@ debug_info_view =
 		    return;
 	    }
 	    LightLock_Lock(&queue_lock);
-	    queue.push_back(packet);
+	    queue.push_back({packet, ts_offset});
 	    LightLock_Unlock(&queue_lock);
     }
     void thread_func(void *) {
@@ -3450,12 +3439,15 @@ debug_info_view =
 	    while (vid_thread_run) {
 		    LightLock_Lock(&worker_lock);
 		    AVPacket *packet = NULL;
+		    double ts_offset = 0;
 		    LightLock_Lock(&queue_lock);
 		    if (!queue.empty()) {
-			    packet = queue.front();
+			    packet = queue.front().packet;
+			    ts_offset = queue.front().ts_offset;
 			    queue.pop_front();
+			    in_flight.store(true, std::memory_order_release);
 		    }
-		    u32 gen = generation;
+		    u32 gen = generation.load(std::memory_order_acquire);
 		    LightLock_Unlock(&queue_lock);
 		    if (!packet) {
 			    LightLock_Unlock(&worker_lock);
@@ -3467,11 +3459,11 @@ debug_info_view =
 		    double pos = 0;
 		    TickCounter counter;
 		    osTickCounterStart(&counter);
-		    Result_with_string result = network_decoder.decode_audio_packet(packet, &size, &audio, &pos);
+		    Result_with_string result = network_decoder.decode_audio_packet(packet, ts_offset, &size, &audio, &pos);
 		    osTickCounterUpdate(&counter);
 		    vid_audio_time = osTickCounterRead(&counter); // debug overlay
 		    if (result.code == 0 && audio) {
-			    while (vid_thread_run && gen == generation) {
+			    while (vid_thread_run && gen == generation.load(std::memory_order_acquire)) {
 				    if (Util_speaker_add_buffer(0, channels, audio, size, pos).code == 0) {
 					    break;
 				    }
@@ -3482,6 +3474,7 @@ debug_info_view =
 			                 "audio worker decode..." + result.string + result.error_description, result.code);
 		    }
 		    free(audio);
+		    in_flight.store(false, std::memory_order_release);
 		    LightLock_Unlock(&worker_lock);
 	    }
 	    drop_queued();
@@ -3694,8 +3687,8 @@ debug_info_view =
 					    network_waiting_status = "Seeking";
 					    audio_worker::hold(); // nothing decoded for the old position reaches the speaker
 					    Util_speaker_clear_buffer(0);
-					    present::reset(); // frames queued for the old position are not shown
 					    network_decoder_critical_lock.lock(); // the converter thread is now suspended
+					    present::reset(); // frames queued for the old position are not shown
 					    fps_hooks::dec_generation_bump();
 					    vid_current_pos = vid_seek_pos;
 					    while (vid_seek_request && !vid_change_video_request && vid_play_request) {
@@ -3779,9 +3772,9 @@ debug_info_view =
 				    if (type == NetworkMultipleDecoder::PacketType::EoF) {
 					    // wait for the audio buffer to be empty
 					    if (audio_only_mode) {
-						    while ((audio_worker::queued() || !Util_speaker_is_buffer_empty(0)) && vid_play_request &&
-						           !vid_seek_request &&
-						           !vid_change_video_request) {
+						    while ((audio_worker::busy() || !Util_speaker_is_buffer_empty(0)) && vid_play_request &&
+						           !vid_seek_request && !vid_change_video_request && !should_suspend_decoding &&
+						           vid_thread_run) {
 							    usleep(100000);
 						    }
 					    }
@@ -3815,11 +3808,12 @@ debug_info_view =
 
 				    if (type == NetworkMultipleDecoder::PacketType::AUDIO) {
 					    // Glasstube: decoded by the audio worker on another core (see audio_worker above)
-					    AVPacket *packet = network_decoder.take_audio_packet();
+					    double ts_offset = 0;
+					    AVPacket *packet = network_decoder.take_audio_packet(&ts_offset);
 					    if (packet) {
-						    audio_worker::push(packet, []() {
+						    audio_worker::push(packet, ts_offset, []() {
 							    return vid_play_request && !vid_seek_request && !vid_change_video_request &&
-							           vid_thread_run;
+							           !should_suspend_decoding && vid_thread_run;
 						    });
 					    }
 				    } else if (type == NetworkMultipleDecoder::PacketType::VIDEO) {
@@ -3888,7 +3882,8 @@ debug_info_view =
 
 			    freeze_diag::phase("dec:stop_audio");
 			    // let queued audio finish when playback simply ended, then stop the worker before the speaker / decoder go
-			    while (audio_worker::queued() && vid_play_request && !vid_change_video_request && vid_thread_run) {
+			    while (audio_worker::busy() && vid_play_request && !vid_change_video_request &&
+			           !should_suspend_decoding && !vid_pausing && vid_thread_run) {
 				    usleep(10000);
 			    }
 			    audio_worker::hold();
@@ -3904,6 +3899,7 @@ debug_info_view =
 			    // make sure the convert thread stops before closing network_decoder
 			    freeze_diag::phase("dec:deinit");
 			    network_decoder_critical_lock.lock(); // the converter thread is now suspended
+			    present::reset();
 			    network_decoder.deinit();
 			    network_decoder_critical_lock.unlock();
 			    audio_worker::release();
@@ -4121,12 +4117,12 @@ debug_info_view =
 
 					    if (!video_skip_drawing) {
 						    // a free slot (neither shown nor queued); waits while 3 frames are in use
-						    u32 gen = present::generation;
-						    int slot_index = present::acquire();
+						    u32 gen = 0;
+						    int slot_index = present::acquire(&gen);
 						    while (slot_index < 0 && vid_play_request && !vid_seek_request &&
 						           !vid_change_video_request) {
 							    usleep(2000);
-							    slot_index = present::acquire();
+							    slot_index = present::acquire(&gen);
 						    }
 						    if (slot_index >= 0) {
 							    result = Draw_set_video_texture(&present::image[slot_index], video, vid_width,

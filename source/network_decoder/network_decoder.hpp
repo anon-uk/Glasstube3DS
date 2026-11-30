@@ -143,6 +143,8 @@ class NetworkDecoderFilterData {
 	Result_with_string init(AVCodecContext *audio_context);
 	Result_with_string
 	process_audio_frame(AVFrame *input, double *out_pts); // filtered frame goes to output_frame. It should NOT be freed
+	Result_with_string push_audio_frame(AVFrame *input);   // Glasstube: feed one decoded frame
+	Result_with_string pull_audio_frame(double *out_pts);  // one filtered frame into output_frame, or NEED_MORE_INPUT
 };
 
 class NetworkDecoder {
@@ -309,9 +311,9 @@ class NetworkDecoder {
 	// otherwise, *data is untouched
 	Result_with_string decode_audio(int *size, u8 **data, double *cur_pos);
 	// Glasstube: decode_audio() split for the audio worker: take (decode thread) / decode (any thread, one at a time;
-	// frees the packet). take returns NULL when no packet is buffered.
-	AVPacket *take_audio_packet();
-	Result_with_string decode_audio_packet(AVPacket *packet, int *size, u8 **data, double *cur_pos);
+	// frees the packet). take returns NULL when no packet is buffered and snapshots timestamp_offset for that packet.
+	AVPacket *take_audio_packet(double *ts_offset = NULL);
+	Result_with_string decode_audio_packet(AVPacket *packet, double ts_offset, int *size, u8 **data, double *cur_pos);
 
 	// get the previously decoded video frame raw data
 	// the pointer stored in *data should NOT be freed

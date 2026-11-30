@@ -308,7 +308,7 @@ std::map<std::string, std::string> tree(const std::string &p) {
 	return m;
 }
 void old_fixture() {
-	std::string o = g_sd + "/3ds/FourthTubeTest/";
+	std::string o = g_sd + "/3ds/opentube/";
 	mkdirs(o + "downloads/dQw4w9WgXcQ-144p");
 	put(o + "settings.txt", "<theme>coral</theme>\n");
 	put(o + "oauth_tokens", std::string("\x01\x02secret-ish\x00\xff", 14));
@@ -384,7 +384,7 @@ void expect_refused(const char *name, int rc) {
 void scenario_fresh() {
 	int rc = start_app();
 	expect_started("fresh", rc);
-	CHECK(exists(g_sd + "/3ds/opentube/opentube_data_root.txt") && !exists(g_sd + "/3ds/opentube.partial"),
+	CHECK(exists(g_sd + "/3ds/Glasstube/glasstube_data_root.txt") && !exists(g_sd + "/3ds/Glasstube.partial"),
 	      "fresh: data root created through the start-up glue");
 	CHECK(idx("Draw_init") < idx("Util_expl_init"), "fresh: drawing is up before the first worker");
 	auto before = tree(g_sd);
@@ -394,16 +394,16 @@ void scenario_fresh() {
 }
 void scenario_migrate() {
 	old_fixture();
-	auto old_before = tree(g_sd + "/3ds/FourthTubeTest");
+	auto old_before = tree(g_sd + "/3ds/opentube");
 	int rc = start_app();
 	expect_started("migrate", rc);
-	auto copied = tree(g_sd + "/3ds/opentube");
-	copied.erase("/opentube_data_root.txt");
+	auto copied = tree(g_sd + "/3ds/Glasstube");
+	copied.erase("/glasstube_data_root.txt");
 	CHECK(copied == old_before, "migrate: new root holds the old files byte for byte");
-	CHECK(tree(g_sd + "/3ds/FourthTubeTest") == old_before, "migrate: old root unchanged");
+	CHECK(tree(g_sd + "/3ds/opentube") == old_before, "migrate: old root unchanged");
 	bool progress = false;
 	for (auto &d : drawn) {
-		progress |= d.find("Copying your OpenTube data") != std::string::npos;
+		progress |= d.find("Copying your Glasstube data") != std::string::npos;
 	}
 	CHECK(progress, "migrate: progress screen drawn");
 	int first_frame_after_gate = -1;
@@ -415,16 +415,16 @@ void scenario_migrate() {
 	}
 	CHECK(first_frame_after_gate >= 0 && first_frame_after_gate < idx("Util_expl_init"),
 	      "migrate: the copy (progress frames) runs before the first worker");
-	put(g_sd + "/3ds/FourthTubeTest/settings.txt", "<theme>slate</theme>\n"); // rollback use of v0.16.1
-	auto new_before = tree(g_sd + "/3ds/opentube");
+	put(g_sd + "/3ds/opentube/settings.txt", "<theme>slate</theme>\n"); // rollback use of v0.16.1
+	auto new_before = tree(g_sd + "/3ds/Glasstube");
 	rc = start_app();
 	expect_started("migrate relaunch", rc);
-	CHECK(tree(g_sd + "/3ds/opentube") == new_before, "migrate relaunch: no remigration");
+	CHECK(tree(g_sd + "/3ds/Glasstube") == new_before, "migrate relaunch: no remigration");
 }
 void scenario_foreign() {
 	old_fixture();
-	mkdirs(g_sd + "/3ds/opentube"); // an empty foreign folder
-	put(g_sd + "/3ds/opentube/notes.txt", "mine");
+	mkdirs(g_sd + "/3ds/Glasstube"); // an empty foreign folder
+	put(g_sd + "/3ds/Glasstube/notes.txt", "mine");
 	auto before = tree(g_sd);
 	press_a_at = 3;
 	int rc = start_app();
@@ -432,24 +432,24 @@ void scenario_foreign() {
 	CHECK(tree(g_sd) == before, "foreign: nothing on the card changed");
 	bool msg = false;
 	for (auto &d : drawn) {
-		msg |= d.find("already exists, but OpenTube") != std::string::npos;
+		msg |= d.find("already exists, but Glasstube") != std::string::npos;
 	}
 	CHECK(msg && count("frame") >= 3, "foreign: failure screen shown until A");
 }
 void scenario_unreadable_source() {
 	old_fixture();
-	std::string o = g_sd + "/3ds/FourthTubeTest";
+	std::string o = g_sd + "/3ds/opentube";
 	chmod(o.c_str(), 0000);
 	press_a_at = 1;
 	int rc = start_app();
 	chmod(o.c_str(), 0755);
 	expect_refused("unreadable source", rc);
-	CHECK(!exists(g_sd + "/3ds/opentube") && !exists(g_sd + "/3ds/opentube.partial"),
+	CHECK(!exists(g_sd + "/3ds/Glasstube") && !exists(g_sd + "/3ds/Glasstube.partial"),
 	      "unreadable source: not treated as absent (no fresh root)");
 }
 void scenario_leftover() {
 	old_fixture();
-	mkdirs(g_sd + "/3ds/opentube.partial/downloads");
+	mkdirs(g_sd + "/3ds/Glasstube.partial/downloads");
 	auto before = tree(g_sd);
 	press_a_at = 2;
 	int rc = start_app();
@@ -463,7 +463,7 @@ void scenario_close_during_copy() {
 	apt_close_after = 6;
 	int rc = start_app();
 	expect_refused("close during copy", rc);
-	CHECK(!exists(g_sd + "/3ds/opentube") && exists(g_sd + "/3ds/opentube.partial"),
+	CHECK(!exists(g_sd + "/3ds/Glasstube") && exists(g_sd + "/3ds/Glasstube.partial"),
 	      "close during copy: partial output kept apart, no new root");
 	bool failure_screen = false;
 	for (auto &d : drawn) {
@@ -473,7 +473,7 @@ void scenario_close_during_copy() {
 }
 void scenario_bounded_screen() {
 	old_fixture();
-	mkdirs(g_sd + "/3ds/opentube");
+	mkdirs(g_sd + "/3ds/Glasstube");
 	int rc = start_app(); // no button, no close: the failure screen ends on its own bound
 	expect_refused("bounded", rc);
 	int frames = count("frame");
@@ -508,7 +508,7 @@ void scenario_apt_old3ds_progress() { // Old 3DS: HOME during the one-time copy,
 	expect_started("apt old3ds progress", rc);
 	CHECK(count("HOME:gate") == 1 && idx("HOME:gate") < idx("VideoPlayer_init") && count("HOME:main") == 1,
 	      "apt: old3ds progress: HOME pressed during the copy and in the app");
-	CHECK(exists(g_sd + "/3ds/opentube/opentube_data_root.txt") && !exists(g_sd + "/3ds/opentube.partial"),
+	CHECK(exists(g_sd + "/3ds/Glasstube/glasstube_data_root.txt") && !exists(g_sd + "/3ds/Glasstube.partial"),
 	      "apt: old3ds progress: the copy completed across HOME");
 	std::vector<std::string> want = {"video_suspend_decoding:1", "cpu_limit:30", "suspended:1",
 	                                 "video_suspend_decoding:0", "cpu_limit:65", "suspended:0"};
@@ -517,7 +517,7 @@ void scenario_apt_old3ds_progress() { // Old 3DS: HOME during the one-time copy,
 }
 void scenario_apt_old3ds_failure() { // Old 3DS: HOME on the refused-start screen
 	old_fixture();
-	mkdirs(g_sd + "/3ds/opentube"); // foreign: the start is refused
+	mkdirs(g_sd + "/3ds/Glasstube"); // foreign: the start is refused
 	mock_new3ds = false;
 	home_in_gate = true;
 	press_a_at = 3;
@@ -537,7 +537,7 @@ void scenario_apt_new3ds_progress() { // New 3DS control: the callback never tou
 }
 void scenario_apt_new3ds_failure() {
 	old_fixture();
-	mkdirs(g_sd + "/3ds/opentube.partial");
+	mkdirs(g_sd + "/3ds/Glasstube.partial");
 	mock_new3ds = true;
 	home_in_gate = true;
 	press_a_at = 2;

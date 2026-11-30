@@ -201,8 +201,8 @@ Result_with_string Draw_set_video_texture(Image_data *c2d_image, u8 *buf, int st
                                           int height, int tex_size_x, int tex_size_y) {
 	Result_with_string result;
 	if (!c2d_image || !c2d_image->c2d.tex || !c2d_image->c2d.tex->data || !buf || stride <= 0 || rows <= 0 ||
-	    src_x < 0 || src_x >= stride || width <= 0 || height <= 0 || (src_x & 1) || (stride & 1) ||
-	    ((uintptr_t)buf & 3)) {
+	    src_x < 0 || src_x >= stride || width <= 0 || height <= 0 || tex_size_x <= 0 || tex_size_y <= 0 ||
+	    (tex_size_x & 7) || (tex_size_y & 7) || (src_x & 1) || (stride & 1) || ((uintptr_t)buf & 3)) {
 		result.code = DEF_ERR_INVALID_ARG;
 		result.string = DEF_ERR_INVALID_ARG_STR;
 		return result;

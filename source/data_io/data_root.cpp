@@ -797,7 +797,7 @@ std::string user_message(const Outcome &o, const Layout &layout) {
 	std::string unchanged = "Your old data in " + old_dir + "\nwas not changed.";
 	// never advise deleting: the folder name alone does not prove whose bytes are in it
 	std::string move_stage = "On a computer, rename " + stage +
-	                         "\n(e.g. to opentube.partial.old), keeping its contents."
+	                         "\n(e.g. to Glasstube.partial.old), keeping its contents."
 	                         "\nThen start Glasstube again.";
 	auto mb = [](uint64_t b) { return std::to_string((b + 1024 * 1024 - 1) / (1024 * 1024)); };
 	std::string head = "Glasstube can't start: data folder problem.\n\n", body;

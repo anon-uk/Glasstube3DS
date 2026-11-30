@@ -29,11 +29,12 @@ inline int copy_linear_to_tiled(uint16_t *dst, int tex_w, int tex_h, const uint1
 		return 0;
 	}
 	int cols = (width + 7) & ~7;
-	if (cols > src_stride - src_x) {
-		cols = (src_stride - src_x) & ~7;
+	int max_cols = src_stride - src_x;
+	if (max_cols > tex_w) {
+		max_cols = tex_w;
 	}
-	if (cols > tex_w) {
-		cols = tex_w;
+	if (cols > max_cols) {
+		cols = max_cols & ~1; // keep every readable even pixel pair without reading past src_stride
 	}
 	int rows = height > tex_h ? tex_h : height;
 	if (cols <= 0 || rows <= 0) {
@@ -52,6 +53,7 @@ inline int copy_linear_to_tiled(uint16_t *dst, int tex_w, int tex_h, const uint1
 	};
 
 	const int tiles_x = cols / 8;
+	const int rem_pairs = (cols & 7) / 2; // 0..3 trailing pixel pairs when cols is not a multiple of 8
 	const int tex_tiles_x = tex_w / 8;
 	for (int ty = 0; ty * 8 < rows; ty++) {
 		int band_rows = rows - ty * 8;
@@ -76,6 +78,9 @@ inline int copy_linear_to_tiled(uint16_t *dst, int tex_w, int tex_h, const uint1
 				d[w3] = e;
 				s += 4;
 				d += 32;
+			}
+			for (int p = 0; p < rem_pairs; p++) {
+				d[W[y][p]] = s[p];
 			}
 		}
 	}

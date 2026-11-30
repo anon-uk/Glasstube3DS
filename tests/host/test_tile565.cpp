@@ -62,6 +62,17 @@ int main() {
 	fail |= run(512, 256, 432, 240, 0, 426, 240);     // 240p
 	fail |= run(256, 256, 256, 150, 0, 256, 145);     // odd height, padding rows readable
 	fail |= run(256, 256, 256, 145, 0, 256, 145);     // odd height, no padding rows
+	fail |= run(128, 128, 100, 64, 0, 100, 64);       // non-multiple-of-8 even width (trailing 4 px)
+	fail |= run(128, 128, 102, 64, 0, 102, 64);       // non-multiple-of-8 even width (trailing 6 px)
+	fail |= run(128, 128, 98, 61, 0, 98, 61);         // trailing 2 px + odd height
+	fail |= run(512, 256, 430, 240, 0, 430, 240);     // non-multiple-of-8 stride with partial last tile
+	fail |= run(128, 128, 100, 32, 2, 98, 32);        // non-zero even src_x with trailing 2 px
+	// Verify returned cols covers the full requested even width (no silently dropped right-edge columns)
+	std::vector<uint16_t> s100(100 * 16, 0x1234), d128(128 * 16, 0);
+	if (tile565::copy_linear_to_tiled(d128.data(), 128, 16, s100.data(), 100, 16, 0, 100, 16) != 100) {
+		printf("FAIL expected cols == 100 for stride 100\n");
+		fail = 1;
+	}
 	printf(fail ? "SOME FAILED\n" : "ALL PASS\n");
 	return fail;
 }

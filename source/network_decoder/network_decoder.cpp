@@ -47,6 +47,7 @@ static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size o
 	// std::to_string(stream->len));
 	bool cpu_limited = false;
 	const char *prev_phase = NULL;
+retry:
 	while (!stream->ready ||
 	       !stream->is_data_available(stream->read_head, std::min<u64>(buf_size, stream->len - stream->read_head))) {
 		if (stream->ready && stream->read_head >= stream->len) {
@@ -86,6 +87,12 @@ static int read_network_stream(void *opaque, u8 *buf, int buf_size_) { // size o
 	{
 		auto tmp = stream->get_data(stream->read_head, std::min<u64>(buf_size, stream->len - stream->read_head));
 		size_t read_size = tmp.size();
+		if (!read_size && !stream->local && !stream->error && !stream->quit_request &&
+		    stream->read_head < stream->len) {
+			// Glasstube: the block was evicted from the cache after is_data_available(); wait for it again instead
+			// of reporting a false end of stream (which used to end playback or trigger a reload)
+			goto retry;
+		}
 		stream->read_head += read_size;
 		memcpy(buf, &tmp[0], read_size);
 		if (!read_size) {
@@ -272,10 +279,26 @@ Result_with_string NetworkDecoderFFmpegIOData::reinit_stream(int type, int64_t s
 	AVPacket *test_packet = NULL;
 
 	logger.info("debug", "avformat reinit #" + std::to_string(type) + "...");
-	deinit_(type, false);
-	RETURN_WITH_PREFIX_ON_ERROR(init_(type, parent_decoder), video_audio_separate ? "[v+a]"
-	                                                         : type == VIDEO      ? "[v]"
-	                                                                              : "[a]");
+	// Glasstube: the periodic demuxer reinit used to fail playback (REINIT_FAILED -> reload) on the first hiccup and
+	// could leave a freed format context behind. Retry a few times with a short backoff unless the stream is gone or
+	// the read was interrupted on purpose (seek / video change).
+	for (int attempt = 0;; attempt++) {
+		deinit_(type, false);
+		result = init_(type, parent_decoder);
+		if (result.code == 0) {
+			break;
+		}
+		NetworkStream *s = network_stream[type];
+		bool give_up = attempt >= 2 || !s || s->error || s->quit_request || parent_decoder->interrupt;
+		logger.warning("debug", "avformat reinit attempt " + std::to_string(attempt + 1) +
+		                            " failed : " + result.error_description);
+		if (give_up) {
+			deinit_(type, false); // never leave a half-open context for av_read_frame()
+			result.error_description = (type == VIDEO ? "[v] " : "[a] ") + result.error_description;
+			return result;
+		}
+		usleep(300000 << attempt);
+	}
 
 	ffmpeg_result = av_seek_frame(format_context[type], stream_index[type], seek_timestamp, 0);
 	if (ffmpeg_result != 0) {
@@ -512,40 +535,51 @@ fail:
 	result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 	return result;
 }
-Result_with_string NetworkDecoderFilterData::process_audio_frame(AVFrame *input, double *out_pts) {
+Result_with_string NetworkDecoderFilterData::push_audio_frame(AVFrame *input) {
 	Result_with_string result;
-	int ffmpeg_result = 0;
-
+	if (!audio_filter_src) {
+		result.code = DEF_ERR_OTHER;
+		result.string = DEF_ERR_OTHER_STR;
+		result.error_description = "audio filter not initialised";
+		return result;
+	}
 	if (first_frame) {
 		first_frame = false, initial_timestamp = input->pts * input_time_base;
 	}
-
-	ffmpeg_result = av_buffersrc_write_frame(audio_filter_src, input);
+	int ffmpeg_result = av_buffersrc_write_frame(audio_filter_src, input);
 	if (ffmpeg_result < 0) {
+		result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
+		result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 		result.error_description = "av_buffersrc_write_frame() failed : " + std::to_string(ffmpeg_result);
-		goto fail;
 	}
-
+	return result;
+}
+// Glasstube: one filtered frame into output_frame; DEF_ERR_NEED_MORE_INPUT when the graph has nothing (more) to give.
+// atempo can emit zero or several frames per input frame, so callers loop until NEED_MORE_INPUT.
+Result_with_string NetworkDecoderFilterData::pull_audio_frame(double *out_pts) {
+	Result_with_string result;
 	av_frame_unref(output_frame);
-	ffmpeg_result = av_buffersink_get_frame(audio_filter_sink, output_frame);
-	if (ffmpeg_result == AVERROR(EAGAIN)) {
+	int ffmpeg_result = av_buffersink_get_frame(audio_filter_sink, output_frame);
+	if (ffmpeg_result == AVERROR(EAGAIN) || ffmpeg_result == AVERROR_EOF) {
 		result.code = DEF_ERR_NEED_MORE_INPUT;
 		return result;
 	}
 	if (ffmpeg_result < 0) {
+		result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
+		result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 		result.error_description = "av_buffersink_get_frame() failed : " + std::to_string(ffmpeg_result);
-		goto fail;
+		return result;
 	}
-
 	*out_pts = initial_timestamp + (double)received_frame_num / 44100 * tempo;
 	received_frame_num += output_frame->nb_samples;
-
 	return result;
-
-fail:
-	result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
-	result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
-	return result;
+}
+Result_with_string NetworkDecoderFilterData::process_audio_frame(AVFrame *input, double *out_pts) {
+	Result_with_string result = push_audio_frame(input);
+	if (result.code != 0) {
+		return result;
+	}
+	return pull_audio_frame(out_pts);
 }
 
 /* ********************************************************* */
@@ -844,6 +878,15 @@ Result_with_string NetworkDecoder::read_packet(int type) {
 		return result;
 	}
 
+	if (!io->format_context[type]) { // a failed reinit left no demuxer: report it instead of crashing in FFmpeg
+		av_packet_free(&tmp_packet);
+		last_read_result[type] = AVERROR_EXTERNAL;
+		last_reinit_failed[type] = true;
+		result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
+		result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
+		result.error_description = "no format context";
+		return result;
+	}
 	ffmpeg_result = av_read_frame(io->format_context[type], tmp_packet);
 	last_read_result[type] = ffmpeg_result;
 	last_reinit_failed[type] = false;
@@ -884,6 +927,7 @@ ffmpeg_fail:
 	result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 	return result;
 reinit_fail:
+	av_packet_free(&tmp_packet); // was leaked
 	last_reinit_failed[type] = true;
 	logger.error("debug", "avformat reinit fail : " + result.error_description);
 	return result;
@@ -970,7 +1014,42 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 	int source_offset = 0;
 
 	AVPacket *packet_read = packet_buffer[VIDEO][0];
-	u8 *mvd_packet = (u8 *)linearAlloc_concurrent(packet_read->size);
+	if (!packet_read->data || packet_read->size <= 0) {
+		av_packet_free(&packet_read);
+		packet_buffer[VIDEO].pop_front();
+		while (!packet_buffer[VIDEO].size() && read_packet(is_av_separate() ? VIDEO : BOTH).code == 0)
+			;
+		result.code = DEF_ERR_NEED_MORE_INPUT;
+		return result;
+	}
+
+	// Validate H.264 AVCC extradata (SPS/PPS) lengths before allocating mvd_packet so mvd_first never overflows it.
+	int sps_len = 0, pps_len = 0, pps_off = 0;
+	bool has_sps = false, has_pps = false;
+	if (mvd_first && decoder_context[VIDEO]->extradata && decoder_context[VIDEO]->extradata_size >= 8) {
+		const u8 *extra = decoder_context[VIDEO]->extradata;
+		int extra_size = decoder_context[VIDEO]->extradata_size;
+		sps_len = extra[7];
+		if (sps_len > 0 && 8 + sps_len <= extra_size) {
+			has_sps = true;
+			if (11 + sps_len <= extra_size) {
+				pps_len = extra[10 + sps_len];
+				pps_off = 11 + sps_len;
+				if (pps_len > 0 && pps_off + pps_len <= extra_size) {
+					has_pps = true;
+				}
+			}
+		}
+	}
+	size_t mvd_buf_size = (size_t)packet_read->size;
+	if (has_sps && (size_t)(3 + sps_len) > mvd_buf_size) {
+		mvd_buf_size = (size_t)(3 + sps_len);
+	}
+	if (has_pps && (size_t)(3 + pps_len) > mvd_buf_size) {
+		mvd_buf_size = (size_t)(3 + pps_len);
+	}
+
+	u8 *mvd_packet = (u8 *)linearAlloc_concurrent(mvd_buf_size);
 	if (!mvd_packet) { // Glasstube: was used without a check
 		result.code = DEF_ERR_OUT_OF_LINEAR_MEMORY;
 		result.string = DEF_ERR_OUT_OF_LINEAR_MEMORY_STR;
@@ -979,32 +1058,34 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 	}
 	if (mvd_first) {
 		// set extra data
+		const u8 *extra = decoder_context[VIDEO]->extradata;
+		if (has_sps) {
+			offset = 0;
+			memset(mvd_packet, 0x0, 0x2);
+			offset += 2;
+			memset(mvd_packet + offset, 0x1, 0x1);
+			offset += 1;
+			memcpy(mvd_packet + offset, extra + 8, sps_len);
+			offset += sps_len;
 
-		offset = 0;
-		memset(mvd_packet, 0x0, 0x2);
-		offset += 2;
-		memset(mvd_packet + offset, 0x1, 0x1);
-		offset += 1;
-		memcpy(mvd_packet + offset, decoder_context[VIDEO]->extradata + 8, *(decoder_context[VIDEO]->extradata + 7));
-		offset += *(decoder_context[VIDEO]->extradata + 7);
-
-		result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
-		if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
-			logger.caution("mvd", "0 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
+			result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
+			if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
+				logger.caution("mvd", "0 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
+			}
 		}
+		if (has_pps) {
+			offset = 0;
+			memset(mvd_packet, 0x0, 0x2);
+			offset += 2;
+			memset(mvd_packet + offset, 0x1, 0x1);
+			offset += 1;
+			memcpy(mvd_packet + offset, extra + pps_off, pps_len);
+			offset += pps_len;
 
-		offset = 0;
-		memset(mvd_packet, 0x0, 0x2);
-		offset += 2;
-		memset(mvd_packet + offset, 0x1, 0x1);
-		offset += 1;
-		memcpy(mvd_packet + offset, decoder_context[VIDEO]->extradata + 11 + *(decoder_context[VIDEO]->extradata + 7),
-		       *(decoder_context[VIDEO]->extradata + 10 + *(decoder_context[VIDEO]->extradata + 7)));
-		offset += *(decoder_context[VIDEO]->extradata + 10 + *(decoder_context[VIDEO]->extradata + 7));
-
-		result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
-		if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
-			logger.caution("mvd", "1 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
+			result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
+			if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
+				logger.caution("mvd", "1 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
+			}
 		}
 	}
 
@@ -1021,6 +1102,9 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 			logger.caution("mvd", "bad nal size " + std::to_string(size));
 			break;
 		}
+		if (size == 0) {
+			continue;
+		}
 
 		// set nal prefix 0x0 0x0 0x1
 		memset(mvd_packet + offset, 0x0, 0x2);
@@ -1036,39 +1120,43 @@ Result_with_string NetworkDecoder::mvd_decode(int *width, int *height) {
 
 	config.physaddr_outdata0 = osConvertVirtToPhys(mvd_frame);
 
-	result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
-
-	if (mvd_first) {
-		// Do I need to send same nal data at first frame?
+	if (offset > 0) {
 		result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
-		if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
-			logger.caution("mvd", "1 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
-		}
-	}
 
-	if (MVD_CHECKNALUPROC_SUCCESS(result.code)) {
-		double cur_pos;
-		double time_base = av_q2d(get_stream(VIDEO)->time_base);
-		if (packet_read->pts != AV_NOPTS_VALUE) {
-			cur_pos = packet_read->pts * time_base;
+		if (mvd_first) {
+			// Do I need to send same nal data at first frame?
+			result.code = mvdstdProcessVideoFrame(mvd_packet, offset, 0, NULL);
+			if (!MVD_CHECKNALUPROC_SUCCESS(result.code)) {
+				logger.caution("mvd", "1 : mvdstdProcessVideoFrame() : " + std::to_string(result.code));
+			}
+		}
+
+		if (MVD_CHECKNALUPROC_SUCCESS(result.code)) {
+			double cur_pos;
+			double time_base = av_q2d(get_stream(VIDEO)->time_base);
+			if (packet_read->pts != AV_NOPTS_VALUE) {
+				cur_pos = packet_read->pts * time_base;
+			} else {
+				cur_pos = packet_read->dts * time_base;
+			}
+
+			buffered_pts_list_lock.lock();
+			buffered_pts_list.insert(cur_pos + timestamp_offset);
+			buffered_pts_list_lock.unlock();
+		}
+		if (result.code == MVD_STATUS_FRAMEREADY) {
+			result.code = 0;
+			mvdstdRenderVideoFrame(&config, true);
+
+			if (!mvd_first) { // when changing video, it somehow outputs a frame of previous video, so ignore the first one
+				memcpy_asm(video_mvd_tmp_frames.get_next_pushed(), mvd_frame, (*width * *height * 2) / 32 * 32);
+				video_mvd_tmp_frames.push();
+			}
 		} else {
-			cur_pos = packet_read->dts * time_base;
-		}
-
-		buffered_pts_list_lock.lock();
-		buffered_pts_list.insert(cur_pos + timestamp_offset);
-		buffered_pts_list_lock.unlock();
-	}
-	if (result.code == MVD_STATUS_FRAMEREADY) {
-		result.code = 0;
-		mvdstdRenderVideoFrame(&config, true);
-
-		if (!mvd_first) { // when changing video, it somehow outputs a frame of previous video, so ignore the first one
-			memcpy_asm(video_mvd_tmp_frames.get_next_pushed(), mvd_frame, (*width * *height * 2) / 32 * 32);
-			video_mvd_tmp_frames.push();
+			logger.caution("", "mvdstdProcessVideoFrame()...", result.code);
 		}
 	} else {
-		logger.caution("", "mvdstdProcessVideoFrame()...", result.code);
+		result.code = DEF_ERR_NEED_MORE_INPUT;
 	}
 
 	mvd_first = false;
@@ -1113,9 +1201,19 @@ Result_with_string NetworkDecoder::decode_video(int *width, int *height, bool *k
 
 	AVFrame *cur_frame = video_tmp_frames.get_next_pushed();
 
+	// Glasstube: EAGAIN from send means the decoder has a frame to hand out first; take it and send this packet again
+	// on the next call instead of dropping it (a dropped packet corrupts every frame until the next keyframe)
+	bool packet_consumed = true;
 	ffmpeg_result = avcodec_send_packet(decoder_context[VIDEO], packet_read);
+	if (ffmpeg_result == AVERROR(EAGAIN)) {
+		packet_consumed = false;
+		ffmpeg_result = 0;
+	}
 	if (ffmpeg_result == 0) {
 		ffmpeg_result = avcodec_receive_frame(decoder_context[VIDEO], cur_frame);
+		if (!packet_consumed && ffmpeg_result != 0) {
+			packet_consumed = true; // nothing to receive either: do not loop on this packet forever
+		}
 		if (ffmpeg_result == 0) {
 			*width = cur_frame->width;
 			*height = cur_frame->height;
@@ -1141,36 +1239,45 @@ Result_with_string NetworkDecoder::decode_video(int *width, int *height, bool *k
 			result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 			result.error_description = "avcodec_receive_frame() failed " + std::to_string(ffmpeg_result);
 		}
+	} else if (ffmpeg_result == AVERROR_INVALIDDATA) {
+		logger.caution("dec", "video packet skipped (invalid data)");
+		result.code = DEF_ERR_NEED_MORE_INPUT;
 	} else {
 		result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
 		result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
 		result.error_description = "avcodec_send_packet() failed " + std::to_string(ffmpeg_result);
 	}
 
-	av_packet_free(&packet_read);
-	packet_buffer[VIDEO].pop_front();
-	// refill the packet buffer
-	while (!packet_buffer[VIDEO].size() && read_packet(is_av_separate() ? VIDEO : BOTH).code == 0)
-		;
+	if (packet_consumed) {
+		av_packet_free(&packet_read);
+		packet_buffer[VIDEO].pop_front();
+		// refill the packet buffer
+		while (!packet_buffer[VIDEO].size() && read_packet(is_av_separate() ? VIDEO : BOTH).code == 0)
+			;
+	}
 
 	return result;
 }
 Result_with_string NetworkDecoder::decode_audio(int *size, u8 **data, double *cur_pos) {
-	AVPacket *packet = take_audio_packet();
+	double ts_offset = 0;
+	AVPacket *packet = take_audio_packet(&ts_offset);
 	if (!packet) {
 		Result_with_string result;
 		*size = 0;
 		result.code = DEF_ERR_NEED_MORE_INPUT;
 		return result;
 	}
-	return decode_audio_packet(packet, size, data, cur_pos);
+	return decode_audio_packet(packet, ts_offset, size, data, cur_pos);
 }
 
 // Glasstube: the demux half of decode_audio(), run on the decode thread; the packet is decoded by
 // decode_audio_packet() (the player's audio worker), which may run on another core
-AVPacket *NetworkDecoder::take_audio_packet() {
+AVPacket *NetworkDecoder::take_audio_packet(double *ts_offset) {
 	if (packet_buffer[AUDIO].empty()) {
 		return NULL;
+	}
+	if (ts_offset) {
+		*ts_offset = timestamp_offset;
 	}
 	AVPacket *packet = packet_buffer[AUDIO][0];
 	packet_buffer[AUDIO].pop_front();
@@ -1179,48 +1286,135 @@ AVPacket *NetworkDecoder::take_audio_packet() {
 	return packet;
 }
 
-Result_with_string NetworkDecoder::decode_audio_packet(AVPacket *packet_read, int *size, u8 **data, double *cur_pos) {
-	int ffmpeg_result = 0;
+// Glasstube: follows the FFmpeg send/receive contract fully. Every frame the codec has is received, every frame the
+// filter graph (atempo / EQ) emits is pulled and the converted PCM of all of them is returned as one buffer. Before,
+// one frame was taken per packet: EAGAIN was logged as an FFmpeg error and extra filter output piled up in the sink.
+// Returns DEF_ERR_NEED_MORE_INPUT (not an error) when the packet produced no audio yet; a corrupt packet is skipped.
+Result_with_string NetworkDecoder::decode_audio_packet(AVPacket *packet_read, double ts_offset, int *size, u8 **data,
+                                                       double *cur_pos) {
 	Result_with_string result;
 	*size = 0;
+	const int channels = decoder_context[AUDIO]->channels > 0 ? decoder_context[AUDIO]->channels : 2;
+	u8 *out = NULL;
+	size_t out_len = 0, out_cap = 0;
+	bool have_pts = false;
+	double first_pts = 0;
 
-	AVFrame *cur_frame = av_frame_alloc();
-	if (!cur_frame) {
-		result.error_description = "av_frame_alloc() failed";
-		goto ffmpeg_fail;
-	}
-
-	ffmpeg_result = avcodec_send_packet(decoder_context[AUDIO], packet_read);
-	if (ffmpeg_result == 0) {
-		ffmpeg_result = avcodec_receive_frame(decoder_context[AUDIO], cur_frame);
-		if (ffmpeg_result == 0) {
-			result = filter.process_audio_frame(cur_frame, cur_pos);
-			if (result.code != 0) {
-				goto cleanup;
+	auto fail = [&](Result_with_string r) {
+		result = r;
+		free(out);
+		out = NULL;
+		out_len = 0;
+	};
+	auto ffmpeg_fail = [&](const std::string &what, int code) {
+		Result_with_string r;
+		r.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
+		r.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
+		r.error_description = what + " " + std::to_string(code);
+		fail(r);
+	};
+	// pulls every frame the filter graph currently has and appends its PCM; false on a hard error
+	auto pull_filtered = [&]() -> bool {
+		while (true) {
+			double pts = 0;
+			Result_with_string r = filter.pull_audio_frame(&pts);
+			if (r.code == DEF_ERR_NEED_MORE_INPUT) {
+				return true;
 			}
-			auto out_frame = filter.output_frame;
-			*data = (u8 *)malloc(out_frame->nb_samples * 2 * decoder_context[AUDIO]->channels);
-			*size = 2 * swr_convert(swr_context, data, out_frame->nb_samples, (const u8 **)out_frame->data,
-			                        out_frame->nb_samples);
-			*cur_pos += timestamp_offset;
-		} else {
-			result.error_description = "avcodec_receive_frame() failed " + std::to_string(ffmpeg_result);
-			goto ffmpeg_fail;
+			if (r.code != 0) {
+				fail(r);
+				return false;
+			}
+			AVFrame *f = filter.output_frame;
+			if (f->nb_samples <= 0) {
+				continue;
+			}
+			size_t need = out_len + (size_t)f->nb_samples * 2 * channels;
+			if (need > out_cap) {
+				size_t cap = std::max(need, out_cap * 2);
+				u8 *grown = (u8 *)realloc(out, cap);
+				if (!grown) {
+					Result_with_string m;
+					m.code = DEF_ERR_OUT_OF_MEMORY;
+					m.string = DEF_ERR_OUT_OF_MEMORY_STR;
+					m.error_description = "audio output buffer";
+					fail(m);
+					return false;
+				}
+				out = grown, out_cap = cap;
+			}
+			u8 *dst = out + out_len;
+			int converted = swr_convert(swr_context, &dst, f->nb_samples, (const u8 **)f->data, f->nb_samples);
+			if (converted < 0) {
+				ffmpeg_fail("swr_convert() failed", converted);
+				return false;
+			}
+			if (!have_pts) {
+				have_pts = true, first_pts = pts;
+			}
+			out_len += (size_t)converted * 2 * channels;
 		}
+	};
+	// receives every decoded frame and runs it through the filter; false on a hard error
+	auto drain_decoder = [&](AVFrame *frame) -> bool {
+		while (true) {
+			int r = avcodec_receive_frame(decoder_context[AUDIO], frame);
+			if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) {
+				return true;
+			}
+			if (r < 0) {
+				ffmpeg_fail("avcodec_receive_frame() failed", r);
+				return false;
+			}
+			Result_with_string pushed = filter.push_audio_frame(frame);
+			av_frame_unref(frame);
+			if (pushed.code != 0) {
+				fail(pushed);
+				return false;
+			}
+			if (!pull_filtered()) {
+				return false;
+			}
+		}
+	};
+
+	AVFrame *frame = av_frame_alloc();
+	if (!frame) {
+		ffmpeg_fail("av_frame_alloc() failed", 0);
 	} else {
-		result.error_description =
-		    "avcodec_send_packet() failed " + std::to_string(ffmpeg_result) + " " + std::to_string(AVERROR(EAGAIN));
-		goto ffmpeg_fail;
+		int sent = avcodec_send_packet(decoder_context[AUDIO], packet_read);
+		if (sent == AVERROR(EAGAIN)) { // decoder output full: drain it, then the packet is accepted
+			if (drain_decoder(frame)) {
+				sent = avcodec_send_packet(decoder_context[AUDIO], packet_read);
+			} else {
+				sent = 0; // error already recorded
+			}
+		}
+		if (result.code == 0) {
+			if (sent == AVERROR_INVALIDDATA) {
+				// one damaged AAC packet: skip it (a few ms of silence) instead of reporting a decoder failure
+				logger.caution("dec", "audio packet skipped (invalid data)");
+			} else if (sent < 0) {
+				ffmpeg_fail("avcodec_send_packet() failed", sent);
+			} else {
+				drain_decoder(frame);
+			}
+		}
 	}
-	goto cleanup;
 
-ffmpeg_fail:
-	result.code = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS;
-	result.string = DEF_ERR_FFMPEG_RETURNED_NOT_SUCCESS_STR;
-
-cleanup:
+	if (result.code == 0) {
+		if (out_len) {
+			*data = out;
+			*size = (int)out_len;
+			*cur_pos = first_pts + ts_offset;
+			out = NULL;
+		} else {
+			result.code = DEF_ERR_NEED_MORE_INPUT; // nothing to play from this packet yet
+		}
+	}
+	free(out);
 	av_packet_free(&packet_read);
-	av_frame_free(&cur_frame);
+	av_frame_free(&frame);
 	return result;
 }
 
