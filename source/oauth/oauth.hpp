@@ -33,6 +33,9 @@ void exit();
 void start_device_flow();
 void check_device_flow();
 void refresh_access_token();
+// Glasstube: refreshes the access token when it expires within 5 minutes (or `force`, after an HTTP 401); one refresh
+// at a time. Returns whether the user is still signed in.
+bool ensure_fresh_token(bool force = false);
 void revoke_tokens();
 bool is_authenticated();
 std::string get_access_token();

@@ -159,10 +159,7 @@ static HttpRequest make_captions_request(const std::string &video_id) {
 
 	return http_post_json_request(get_innertube_api_url("player"), captions_content, caption_headers);
 }
-static void parse_captions(char *json, YouTubeVideoDetail &res) {
-	parse_json_destructive(
-	    json,
-	    [&](Document &, RJson mweb_data) {
+static void extract_captions(RJson mweb_data, YouTubeVideoDetail &res) {
 		    RJson captions = mweb_data["captions"]["playerCaptionsTracklistRenderer"];
 
 		    for (auto base_lang : captions["captionTracks"].array_items()) {
@@ -181,7 +178,10 @@ static void parse_captions(char *json, YouTubeVideoDetail &res) {
 			    cur_lang.id = translation_lang["languageCode"].string_value();
 			    res.caption_translation_languages.push_back(cur_lang);
 		    }
-	    },
+}
+static void parse_captions(char *json, YouTubeVideoDetail &res) {
+	parse_json_destructive(
+	    json, [&](Document &, RJson mweb_data) { extract_captions(mweb_data, res); },
 	    [&](const std::string &error) { debug_error("[v-cap-mweb] " + error); });
 }
 
@@ -588,7 +588,7 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 	std::string visitor_data = cached_visitor_data();
 
 	// Use Android VR client when authenticated, regardless of var_player_response setting
-	bool use_android_vr = OAuth::is_authenticated();
+	bool use_android_vr = OAuth::ensure_fresh_token(); // Glasstube: also refreshes a token about to expire
 
 	if (use_android_vr) {
 		res.player_client = "ANDROID_VR_OAUTH";
@@ -656,10 +656,23 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 		std::vector<HttpRequest> requests;
 		requests.push_back(http_post_json_request(urls[0], post_content, headers));
 		requests.push_back(http_post_json_request(urls[1], video_content, headers));
-		requests.push_back(make_captions_request(res.id));
 		requests.push_back(make_like_dislike_request(res.id));
+		// Glasstube: signed in, the player request already is the authenticated ANDROID_VR call the captions request
+		// would repeat, so its captions are read from it (one request less per video)
+		if (!use_android_vr) {
+			requests.push_back(make_captions_request(res.id));
+		}
 
 		results = thread_network_session_list.perform(requests);
+		// Glasstube: the access token expired early (revoked / clock skew): refresh once and load the page again
+		static thread_local bool retried_after_401 = false;
+		if (use_android_vr && !retried_after_401 && !results[1].fail && results[1].status_code == 401) {
+			retried_after_401 = true;
+			OAuth::ensure_fresh_token(true);
+			YouTubeVideoDetail again = youtube_load_video_page(url, record_history);
+			retried_after_401 = false;
+			return again;
+		}
 		for (int i = 0; i < 2; i++) {
 			if (results[i].fail) {
 				res.error = "[v-#" + std::to_string(i) + "] Network request failed";
@@ -679,6 +692,9 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 						                       extract_metadata(data, res);
 					                       } else {
 						                       extract_player_data(json_root, data, res);
+						                       if (use_android_vr) {
+							                       extract_captions(data, res);
+						                       }
 					                       }
 				                       },
 				                       [&](const std::string &error) {
@@ -692,16 +708,18 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 			}
 		}
 
-		if (results.size() > 3) {
-			bool ok = !results[3].fail && results[3].status_code_is_success();
-			apply_like_dislike_counts({ok, std::string(results[3].data.begin(), results[3].data.end())}, res);
+		if (results.size() > 2) { // [2] Return YouTube Dislike
+			bool ok = !results[2].fail && results[2].status_code_is_success();
+			apply_like_dislike_counts({ok, std::string(results[2].data.begin(), results[2].data.end())}, res);
 		}
-		if (results.size() > 2 && !results[2].fail && results[2].status_code_is_success() &&
-		    !results[2].data.empty()) {
-			results[2].data.push_back('\0');
-			parse_captions((char *)&results[2].data[0], res);
-		} else {
-			debug_error("[v-cap] captions request failed");
+		if (!use_android_vr) { // [3] captions (signed in: taken from the player response above)
+			if (results.size() > 3 && !results[3].fail && results[3].status_code_is_success() &&
+			    !results[3].data.empty()) {
+				results[3].data.push_back('\0');
+				parse_captions((char *)&results[3].data[0], res);
+			} else {
+				debug_error("[v-cap] captions request failed");
+			}
 		}
 
 		// Fallback: If Android VR with auth returns UNPLAYABLE, retry with unauthenticated Android

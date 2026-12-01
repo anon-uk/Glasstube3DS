@@ -43,6 +43,17 @@ static NetworkSessionList &get_session() {
 	}
 	return *session_list;
 }
+// Glasstube: OAuth requests come from several threads (page loads, async tasks, settings); the shared session (one
+// curl multi handle) is not thread safe, so every request goes through this lock
+static Mutex session_lock;
+static NetworkResult locked_perform(const HttpRequest &request) {
+	session_lock.lock();
+	NetworkResult res = locked_perform(request);
+	session_lock.unlock();
+	return res;
+}
+static Mutex refresh_lock;            // one refresh at a time
+static u64 access_token_expiry_ms = 0; // osGetTime() deadline of access_token; 0 = unknown (refresh before use)
 
 static std::string create_browse_request(const std::string &browse_id) {
 	return R"({"context":{"client":{"hl":")" + youtube_parser::language_code + R"(","gl":")" +
@@ -90,7 +101,7 @@ void start_device_flow() {
 	std::string post_data = "client_id=" + std::string(CLIENT_ID) + "&scope=" + std::string(SCOPE) +
 	                        "&device_id=" + device_id + "&device_model=NINTENDO3DS";
 
-	auto result = get_session().perform(
+	auto result = locked_perform(
 	    HttpRequest::POST(DEVICE_CODE_URL,
 	                      {{"Host", "www.youtube.com"},
 	                       {"User-Agent", "Mozilla/5.0 (Linux; Android 12; Quest 2) AppleWebKit/537.36"},
@@ -141,7 +152,7 @@ void check_device_flow() {
 	std::string post_data = "client_id=" + std::string(CLIENT_ID) + "&client_secret=" + std::string(CLIENT_SECRET) +
 	                        "&code=" + device_code + "&grant_type=" + std::string(GRANT_TYPE_DEVICE);
 
-	auto result = get_session().perform(
+	auto result = locked_perform(
 	    HttpRequest::POST(TOKEN_URL,
 	                      {{"Host", "www.youtube.com"},
 	                       {"User-Agent", "Mozilla/5.0 (Linux; Android 12; Quest 2) AppleWebKit/537.36"},
@@ -206,6 +217,10 @@ void check_device_flow() {
 
 	access_token = response_json["access_token"].string_value();
 	refresh_token = response_json["refresh_token"].string_value();
+	{
+		int lifetime_s = response_json["expires_in"].int_value();
+		access_token_expiry_ms = osGetTime() + (u64)(lifetime_s > 0 ? lifetime_s : 3600) * 1000;
+	}
 
 	device_code = "";
 	user_code = "";
@@ -216,7 +231,7 @@ void check_device_flow() {
 	fetch_library_data();
 }
 
-void refresh_access_token() {
+static void refresh_access_token_impl() {
 	if (refresh_token.empty()) {
 		oauth_error_message = "No refresh token";
 		oauth_state = OAuthState::ERROR;
@@ -226,22 +241,18 @@ void refresh_access_token() {
 	std::string post_data = "client_id=" + std::string(CLIENT_ID) + "&client_secret=" + std::string(CLIENT_SECRET) +
 	                        "&refresh_token=" + refresh_token + "&grant_type=refresh_token";
 
-	auto result = get_session().perform(
+	auto result = locked_perform(
 	    HttpRequest::POST(TOKEN_URL,
 	                      {{"Host", "www.youtube.com"},
 	                       {"User-Agent", "Mozilla/5.0 (Linux; Android 12; Quest 2) AppleWebKit/537.36"},
 	                       {"Content-Type", "application/x-www-form-urlencoded"}},
 	                      post_data));
 
+	// Glasstube: a network or server problem keeps the user signed in (the old access token may still work and the
+	// next use retries); only a rejected refresh token (invalid_grant / 400 / 401) signs out
 	if (result.fail) {
 		oauth_error_message = "Network error: " + result.error;
-		oauth_state = OAuthState::ERROR;
-		return;
-	}
-
-	if (result.status_code != 200) {
-		oauth_error_message = "HTTP error: " + std::to_string(result.status_code);
-		oauth_state = OAuthState::ERROR;
+		logger.warning("OAuth", "token refresh failed (kept signed in): " + oauth_error_message);
 		return;
 	}
 
@@ -250,15 +261,22 @@ void refresh_access_token() {
 	std::string error;
 	RJson response_json = RJson::parse(json_root, (char *)result.data.data(), error);
 
-	if (!error.empty()) {
-		oauth_error_message = "JSON error: " + error;
-		oauth_state = OAuthState::ERROR;
+	if (result.status_code != 200) {
+		oauth_error_message = "HTTP error: " + std::to_string(result.status_code);
+		bool revoked = (error.empty() && response_json["error"].string_value() == "invalid_grant") ||
+		               result.status_code == 400 || result.status_code == 401;
+		if (revoked) {
+			oauth_state = OAuthState::ERROR;
+		} else {
+			logger.warning("OAuth", "token refresh failed (kept signed in): " + oauth_error_message);
+		}
 		return;
 	}
 
-	if (response_json.has_key("error")) {
-		oauth_error_message = "OAuth error: " + response_json["error"].string_value();
-		oauth_state = OAuthState::ERROR;
+	if (!error.empty() || response_json.has_key("error") || response_json["access_token"].string_value().empty()) {
+		oauth_error_message = !error.empty() ? "JSON error: " + error
+		                                     : "OAuth error: " + response_json["error"].string_value();
+		logger.warning("OAuth", "token refresh failed (kept signed in): " + oauth_error_message);
 		return;
 	}
 
@@ -266,10 +284,33 @@ void refresh_access_token() {
 	if (response_json.has_key("refresh_token")) {
 		refresh_token = response_json["refresh_token"].string_value();
 	}
+	int lifetime_s = response_json["expires_in"].int_value();
+	access_token_expiry_ms = osGetTime() + (u64)(lifetime_s > 0 ? lifetime_s : 3600) * 1000;
 
 	oauth_state = OAuthState::AUTHENTICATED;
 	save_tokens();
-	fetch_library_data();
+	if (user_account_name.empty()) { // the library (name, photo, channel) only when it is not known yet
+		fetch_library_data();
+	}
+}
+
+void refresh_access_token() {
+	refresh_lock.lock();
+	refresh_access_token_impl();
+	refresh_lock.unlock();
+}
+
+bool ensure_fresh_token(bool force) {
+	if (!is_authenticated()) {
+		return false;
+	}
+	refresh_lock.lock();
+	u64 now = osGetTime();
+	if (force || access_token_expiry_ms == 0 || now + 5 * 60 * 1000 >= access_token_expiry_ms) {
+		refresh_access_token_impl();
+	}
+	refresh_lock.unlock();
+	return is_authenticated();
 }
 
 RJson fetch_browse_data(rapidjson::Document &json_root, const std::string &browse_id) {
@@ -279,9 +320,15 @@ RJson fetch_browse_data(rapidjson::Document &json_root, const std::string &brows
 
 	std::string post_data = create_browse_request(browse_id);
 
-	auto response = get_session().perform(HttpRequest::POST(
+	ensure_fresh_token();
+	auto response = locked_perform(HttpRequest::POST(
 	    "https://www.youtube.com/youtubei/v1/browse",
 	    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, post_data));
+	if (!response.fail && response.status_code == 401 && ensure_fresh_token(true)) { // expired early: once more
+		response = locked_perform(HttpRequest::POST(
+		    "https://www.youtube.com/youtubei/v1/browse",
+		    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, post_data));
+	}
 
 	if (response.fail || response.status_code != 200) {
 		logger.error("OAuth", "Failed to fetch browse data for " + browse_id);
@@ -308,9 +355,15 @@ RJson fetch_browse_data_with_continuation(rapidjson::Document &json_root_continu
 
 	std::string post_data = create_browse_request_with_continuation(browse_id, continuation_token);
 
-	auto response = get_session().perform(HttpRequest::POST(
+	ensure_fresh_token();
+	auto response = locked_perform(HttpRequest::POST(
 	    "https://www.youtube.com/youtubei/v1/browse",
 	    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, post_data));
+	if (!response.fail && response.status_code == 401 && ensure_fresh_token(true)) {
+		response = locked_perform(HttpRequest::POST(
+		    "https://www.youtube.com/youtubei/v1/browse",
+		    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, post_data));
+	}
 
 	if (response.fail || response.status_code != 200) {
 		logger.error("OAuth", "Failed to fetch browse data with continuation for " + browse_id);
@@ -333,7 +386,7 @@ void revoke_tokens() {
 	if (!access_token.empty()) {
 		std::string post_data = "token=" + access_token;
 
-		get_session().perform(
+		locked_perform(
 		    HttpRequest::POST(REVOKE_URL,
 		                      {{"Host", "www.youtube.com"},
 		                       {"User-Agent", "Mozilla/5.0 (Linux; Android 12; Quest 2) AppleWebKit/537.36"},
@@ -487,7 +540,7 @@ void fetch_library_data() {
 
 	std::string post_data = create_browse_request("FElibrary");
 
-	auto result = get_session().perform(HttpRequest::POST(
+	auto result = locked_perform(HttpRequest::POST(
 	    "https://www.youtube.com/youtubei/v1/browse",
 	    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, post_data));
 
@@ -518,7 +571,7 @@ void fetch_library_data() {
 
 	if (!user_channel_id.empty()) {
 		std::string channel_post_data = create_browse_request(user_channel_id);
-		auto channel_result = get_session().perform(HttpRequest::POST(
+		auto channel_result = locked_perform(HttpRequest::POST(
 		    "https://www.youtube.com/youtubei/v1/browse",
 		    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + access_token}}, channel_post_data));
 

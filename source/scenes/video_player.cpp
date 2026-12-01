@@ -729,15 +729,10 @@ debug_info_view =
 
 	    vid_decode_thread =
 	        threadCreate(decode_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH, 2, false);
-	    // Glasstube: core 3 is idle while the hardware decoder runs; the frame upload there keeps core 0 (UI,
-	    // downloader) free. Falls back to core 0 when core 3 cannot take a thread.
-	    vid_convert_thread = var_core3_available ? threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE,
-	                                                            DEF_THREAD_PRIORITY_NORMAL, 3, false)
-	                                             : NULL;
-	    if (!vid_convert_thread) {
-		    vid_convert_thread =
-		        threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
-	    }
+	    // Glasstube: frame upload back on core 0 as in FourthTube/OpenTube. On core 3 (shared with system
+	    // processes on New 3DS) uploads could be held back, which showed as dropped frames.
+	    vid_convert_thread =
+	        threadCreate(convert_thread, (void *)(""), DEF_STACKSIZE, DEF_THREAD_PRIORITY_NORMAL, 0, false);
 	    livestream_initer_thread = threadCreate(livestream_initer_thread_func, &network_decoder, DEF_STACKSIZE,
 	                                            DEF_THREAD_PRIORITY_NORMAL, 2, false);
     } else {
@@ -753,11 +748,11 @@ debug_info_view =
 	    livestream_initer_thread = threadCreate(livestream_initer_thread_func, &network_decoder, DEF_STACKSIZE,
 	                                            DEF_THREAD_PRIORITY_NORMAL, 1, false);
     }
-    // Glasstube: audio decoding runs on its own thread (core 3 on New 3DS when free, else core 0), above the frame
-    // upload in priority so sound never waits for video
+    // Glasstube: audio decoding runs on its own thread: core 2 on New 3DS (next to the decode thread, which mostly
+    // waits on the hardware decoder), else core 0. Not core 3: it is shared with system processes.
     audio_worker::init();
     audio_worker::thread = threadCreate(audio_worker::thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH,
-                                        var_core3_available ? 3 : 0, false);
+                                        var_core2_available ? 2 : 0, false);
     if (!audio_worker::thread) {
 	    audio_worker::thread =
 	        threadCreate(audio_worker::thread_func, NULL, DEF_STACKSIZE, DEF_THREAD_PRIORITY_HIGH, 0, false);

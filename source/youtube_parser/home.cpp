@@ -6,9 +6,8 @@
 YouTubeHomeResult youtube_load_home_page() {
 	YouTubeHomeResult res;
 
-	if (OAuth::is_authenticated()) {
-		OAuth::refresh_access_token();
-	}
+	// Glasstube: refresh only when the token is about to expire (was a refresh + library fetch on every visit)
+	OAuth::ensure_fresh_token();
 
 	std::string browse_id = OAuth::is_authenticated() ? "FEwhat_to_watch" : "FEhype_leaderboard";
 
