@@ -503,7 +503,7 @@ void Sem_init(void) {
 							}
 						}),
 					// Dark theme
-					(new ThemePickerView(0, 0, 320, 64)) // OpenTube r13: replaces the Dark theme toggle (dark_theme kept in sync)
+					(new ThemePickerView(0, 0, 320, 112)) // OpenTube r13: replaces the Dark theme toggle (dark_theme kept in sync)
 						->set_title([]() { return shell::tr("THEME", "Theme"); })
 						->set_on_change([](ThemeId) { misc_tasks_request(TASK_SAVE_SETTINGS); }),
 					// Disable pull to refresh

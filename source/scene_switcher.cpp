@@ -217,24 +217,39 @@ bool Menu_init(void) {
 
 	// Get Wi-Fi state from shared memory #0x1FF81067
 	var_wifi_state = *(u8 *)0x1FF81067;
-	// Wait for the 3DS's Wi-Fi to (hopefully) hurry up.
-	int tries = 0;
-	while (var_wifi_state != 2) {
-		tries++;
-		if (tries > 20) {
-			break;
-		}
-		// Enable Wi-Fi in case the user disabled it for whatever reason.
-		if (tries < 2) {
-			Util_cset_set_wifi_state(true);
-		}
-		// Sleep for one second. This will keep running until the console finally connects, or if we exceed 20 tries.
-		usleep(1000000);
-		// Fetch the updated Wi-Fi state
-		var_wifi_state = *(u8 *)0x1FF81067;
-		if (var_wifi_state == 2) {
-			// Sometimes takes a bit longer to actually have connectivity for some reason.
-			usleep(2500000);
+	// Wait for the 3DS's Wi-Fi to (hopefully) hurry up. Glasstube: in 100 ms steps with a "connecting" screen and APT
+	// serviced (it was up to 22.5 s of black screen in blocking sleeps); B skips the wait (offline / Downloads).
+	{
+		const u64 started = osGetTime();
+		u64 connected_at = 0;
+		bool wifi_requested = false;
+		while (aptMainLoop()) {
+			var_wifi_state = *(u8 *)0x1FF81067;
+			u64 elapsed = osGetTime() - started;
+			if (var_wifi_state == 2) {
+				if (!connected_at) {
+					connected_at = osGetTime();
+				}
+				// connectivity often lags the connected state a little
+				if (osGetTime() - connected_at >= 1500) {
+					break;
+				}
+			} else if (elapsed >= 20000) {
+				break;
+			}
+			if (!wifi_requested) { // enable Wi-Fi in case the user disabled it
+				wifi_requested = true;
+				if (var_wifi_state != 2) {
+					Util_cset_set_wifi_state(true);
+				}
+			}
+			hidScanInput();
+			if (hidKeysDown() & KEY_B) {
+				break;
+			}
+			Menu_data_root_draw("Glasstube", var_wifi_state == 2 ? "Connected. Starting..."
+			                                                     : "Connecting to Wi-Fi...\n\nB: start offline");
+			usleep(100000);
 		}
 	}
 

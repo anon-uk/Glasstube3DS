@@ -1,3 +1,4 @@
+extern bool var_need_refresh;
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "thumbnail_loader.hpp"
@@ -479,6 +480,7 @@ void thumbnail_downloader_thread_func(void *arg) {
 							requested_urls[info.url].is_loaded = true;
 							requested_urls[info.url].data = {w, h, texture_w, texture_h, result_image};
 							stored = true;
+							var_need_refresh = true; // Glasstube: show it now (eco mode redraws only on request)
 						}
 						resource_lock.unlock();
 					}
