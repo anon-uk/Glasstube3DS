@@ -15,6 +15,12 @@ struct VerticalListView : public FixedWidthView {
 	// these are thumbnail-related variables, not used if do_thumbnail_update == false
 	int thumbnail_loaded_l = 0;
 	int thumbnail_loaded_r = 0;
+	// Glasstube: last thumbnail-update inputs (update_ skips the work while they are unchanged)
+	bool thumb_sig_valid = false;
+	int thumb_sig_frames = 0;
+	size_t thumb_sig_size = 0;
+	const View *thumb_sig_front = nullptr, *thumb_sig_back = nullptr;
+	int thumb_sig_dl = -1, thumb_sig_dr = -1, thumb_sig_rl = -1, thumb_sig_rr = -1;
 	int thumbnail_max_request = 1;
 	SceneType thumbnail_scene;
 

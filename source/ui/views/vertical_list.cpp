@@ -143,6 +143,19 @@ void VerticalListView::update_(Hid_info key) {
 		}
 		int request_target_l = std::max(0, displayed_l - (thumbnail_max_request - (displayed_r - displayed_l)) / 2);
 		int request_target_r = std::min(video_num, request_target_l + thumbnail_max_request);
+		// Glasstube: nothing to do when neither the visible range nor the list changed (this rebuilt two std::sets and
+		// ran dynamic_casts every frame); redone every 60 frames anyway as a safety net
+		const View *front = views.empty() ? nullptr : views.front(), *back = views.empty() ? nullptr : views.back();
+		bool same = thumb_sig_valid && thumb_sig_size == views.size() && thumb_sig_front == front &&
+		            thumb_sig_back == back && thumb_sig_dl == displayed_l && thumb_sig_dr == displayed_r &&
+		            thumb_sig_rl == request_target_l && thumb_sig_rr == request_target_r &&
+		            thumbnail_loaded_l == request_target_l && thumbnail_loaded_r == request_target_r;
+		if (same && ++thumb_sig_frames < 60) {
+			return;
+		}
+		thumb_sig_valid = true, thumb_sig_frames = 0, thumb_sig_size = views.size(), thumb_sig_front = front;
+		thumb_sig_back = back, thumb_sig_dl = displayed_l, thumb_sig_dr = displayed_r;
+		thumb_sig_rl = request_target_l, thumb_sig_rr = request_target_r;
 		// transition from [thumbnail_loaded_l, thumbnail_loaded_r) to [request_target_l, request_target_r)
 		std::set<int> new_indexes, cancelling_indexes;
 		for (int i = thumbnail_loaded_l; i < thumbnail_loaded_r; i++) {

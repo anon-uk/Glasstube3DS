@@ -420,6 +420,14 @@ static void you_activate(int i) {
 	var_need_refresh = true;
 }
 
+// Glasstube: static sheets redraw only on input (they forced a full 60 FPS redraw while just sitting open)
+static bool any_input(const Hid_info *k, bool released) {
+	return released || k->p_touch || k->h_touch || k->p_a || k->p_b || k->p_x || k->p_y || k->p_l || k->p_r ||
+	       k->p_zl || k->p_zr || k->p_start || k->p_select || k->p_d_up || k->p_d_down || k->p_d_left ||
+	       k->p_d_right || k->h_d_up || k->h_d_down || k->h_d_left || k->h_d_right || k->h_c_up || k->h_c_down ||
+	       k->h_c_left || k->h_c_right || k->h_cs_up || k->h_cs_down;
+}
+
 bool shell_update(Hid_info *key) {
 	static int last_touch_x = -1, last_touch_y = -1;
 	bool released = key->touch_x == -1 && last_touch_x != -1;
@@ -436,7 +444,9 @@ bool shell_update(Hid_info *key) {
 		return true;
 	}
 	if (sheet_state == SheetState::CONFIRM_EXIT) {
-		var_need_refresh = true;
+		if (any_input(key, released)) {
+			var_need_refresh = true;
+		}
 		if (key->p_a) {
 			exit_confirmed = true; // committed next frame, after this frame's scene update saw no input
 		} else if (key->p_b) {
@@ -470,7 +480,9 @@ bool shell_update(Hid_info *key) {
 		return true;
 	}
 	if (sheet_state == SheetState::YOU) {
-		var_need_refresh = true;
+		if (any_input(key, released) || you_drag.grabbed || you_drag.settle > 0) {
+			var_need_refresh = true;
+		}
 		Rect s = you_sheet_rect();
 		if (key->p_b || (key->p_start && !key->h_select)) {
 			sheet_state = SheetState::NONE; // also ends a drag / settle
