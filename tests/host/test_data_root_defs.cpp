@@ -27,8 +27,8 @@ int main() {
 #else
 	check(false, "DEF_DATA_ROOT_STAGE_DIR defined");
 #endif
-	check(OPENTUBE_VERSION_MINOR == 2 && OPENTUBE_VERSION_MICRO == 2, "fallback version 0.2.2");
-	check(((OPENTUBE_VERSION_MINOR << 10) | OPENTUBE_VERSION_MICRO) == 2050, "CIA title version 2050");
+	check(OPENTUBE_VERSION_MINOR == 3 && OPENTUBE_VERSION_MICRO == 0, "fallback version 0.3.0");
+	check(((OPENTUBE_VERSION_MINOR << 10) | OPENTUBE_VERSION_MICRO) == 3072, "CIA title version 3072");
 #else
 	printf("upstream build: DEF_MAIN_DIR=%s\n", (DEF_MAIN_DIR).c_str());
 	check(DEF_MAIN_DIR == "/3ds/FourthTube/", "plain upstream make keeps /3ds/FourthTube/");
