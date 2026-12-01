@@ -82,6 +82,10 @@ Title ID: `000400000BF7A300`. It sits alongside FourthTube (`000400000BF74D00`) 
 
 </details>
 
+## Roadmap
+
+What is still missing, and how to do each item: [Roadmap remaining](Documentation/Roadmap%20remaining.md).
+
 ## Build it yourself
 
 With devkitARM installed, run `make` to build `Glasstube.3dsx` and `Glasstube.cia`. See the [build instructions](Documentation/Build%20Instructions.md). They cover building the app and rebuilding FFmpeg from the included source, then relinking the app.
