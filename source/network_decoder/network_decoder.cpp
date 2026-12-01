@@ -1405,7 +1405,10 @@ Result_with_string NetworkDecoder::decode_audio_packet(AVPacket *packet_read, do
 	if (result.code == 0) {
 		if (out_len) {
 			*data = out;
-			*size = (int)out_len;
+			// Util_speaker_add_buffer() takes bytes PER CHANNEL (2 * samples): it copies size * channels bytes and
+			// queues size / 2 samples. Returning the total (out_len) made it read past the buffer and play every
+			// audio chunk as half sound, half garbage memory.
+			*size = (int)(out_len / channels);
 			*cur_pos = first_pts + ts_offset;
 			out = NULL;
 		} else {

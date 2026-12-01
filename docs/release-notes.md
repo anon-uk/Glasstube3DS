@@ -1,13 +1,16 @@
-## Glasstube 0.3.1
+## Glasstube 0.3.2
 
 A fork of [OpenTube](https://github.com/krsvc/OpenTube) v0.16.2, which is a fork of [FourthTube](https://github.com/erievs/FourthTube).
 
 ### Install with FBI
 Open **Remote Install > Scan QR Code** in FBI and scan this code (also attached as `install-qr.png`), or download `Glasstube.cia` and install it from the SD card.
 
-![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.3.1/docs/images/install-qr.png)
+![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.3.2/docs/images/install-qr.png)
 
 Glasstube installs as its own title (`000400000BF7A300`) next to FourthTube and OpenTube. On first start it copies an existing OpenTube data folder (`/3ds/opentube/`) once into `/3ds/Glasstube/`. The OpenTube folder is only read, never changed.
+
+### Fixed in 0.3.2
+- **Broken audio since 0.2.2:** the audio decoder reported its buffer size in total bytes, but the speaker code expects bytes per channel. For stereo it read past the end of each buffer and played every chunk as half sound, half garbage. This is the only code change from 0.3.1.
 
 ### 0.3.1: back to 0.2.2
 0.3.0 had problems on real hardware, so all of its changes are reverted. **0.3.1 is the same code as 0.2.2**; only the version number is higher, so the in-app updater offers it to anyone on 0.3.0. If you are on 0.2.2, you don't need to update.
