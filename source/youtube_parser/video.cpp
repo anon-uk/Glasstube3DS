@@ -1,3 +1,4 @@
+#include "timedtext.hpp"
 #include <regex>
 #include "internal_common.hpp"
 #include "parser.hpp"
@@ -49,7 +50,7 @@ static bool extract_player_data(Document &json_root, RJson player_response, YouT
 			res.is_livestream = true;
 		}
 		if (i["approxDurationMs"].string_value() != "") {
-			res.duration_ms = stoll(i["approxDurationMs"].string_value());
+			res.duration_ms = strtoll(i["approxDurationMs"].string_value().c_str(), NULL, 10); // no abort on junk
 		}
 
 		if (i["type"].string_value() == "FORMAT_STREAM_TYPE_OTF") {
@@ -997,67 +998,13 @@ void YouTubeVideoDetail::load_caption(const std::string &base_lang_id, const std
 	std::string xml_content = raw_response.second;
 	std::vector<YouTubeVideoDetail::CaptionPiece> cur_caption;
 
-	size_t pos = 0;
-	while ((pos = xml_content.find("<p ", pos)) != std::string::npos) {
-		size_t start_pos = xml_content.find("t=\"", pos);
-		if (start_pos == std::string::npos || start_pos > pos + 200) {
-			pos += 3;
-			continue;
-		}
-		start_pos += 3;
-		size_t start_end = xml_content.find("\"", start_pos);
-		std::string start_str = xml_content.substr(start_pos, start_end - start_pos);
-
-		size_t dur_pos = xml_content.find("d=\"", pos);
-		if (dur_pos == std::string::npos || dur_pos > pos + 200) {
-			pos += 3;
-			continue;
-		}
-		dur_pos += 3;
-		size_t dur_end = xml_content.find("\"", dur_pos);
-		std::string dur_str = xml_content.substr(dur_pos, dur_end - dur_pos);
-
-		size_t content_start = xml_content.find(">", pos) + 1;
-		size_t content_end = xml_content.find("</p>", content_start);
-		if (content_end == std::string::npos) {
-			pos += 3;
-			continue;
-		}
-
-		std::string p_content = xml_content.substr(content_start, content_end - content_start);
-		std::string combined_text;
-
-		size_t s_pos = 0;
-		while ((s_pos = p_content.find("<s ", s_pos)) != std::string::npos) {
-			size_t s_content_start = p_content.find(">", s_pos) + 1;
-			size_t s_content_end = p_content.find("</s>", s_content_start);
-			if (s_content_end == std::string::npos) {
-				break;
-			}
-
-			combined_text += p_content.substr(s_content_start, s_content_end - s_content_start);
-			s_pos = s_content_end;
-		}
-
-		const std::pair<std::string, std::string> entities[] = {
-		    {"&amp;", "&"}, {"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&#39;", "'"}};
-		for (const auto &entity : entities) {
-			size_t entity_pos = 0;
-			while ((entity_pos = combined_text.find(entity.first, entity_pos)) != std::string::npos) {
-				combined_text.replace(entity_pos, entity.first.length(), entity.second);
-				entity_pos += entity.second.length();
-			}
-		}
-
-		if (!combined_text.empty()) {
-			YouTubeVideoDetail::CaptionPiece caption_piece;
-			caption_piece.start_time = std::stof(start_str) / 1000.0f;
-			caption_piece.end_time = caption_piece.start_time + std::stof(dur_str) / 1000.0f;
-			caption_piece.content = combined_text;
-			cur_caption.push_back(caption_piece);
-		}
-
-		pos = content_end;
+	// Glasstube: timedtext.hpp (host-tested): <p> with or without <s> pieces, legacy <text>, no aborting std::stof
+	for (auto &piece : timedtext::parse(xml_content)) {
+		YouTubeVideoDetail::CaptionPiece caption_piece;
+		caption_piece.start_time = piece.start;
+		caption_piece.end_time = piece.end;
+		caption_piece.content = piece.text;
+		cur_caption.push_back(caption_piece);
 	}
 
 	caption_data[{base_lang_id, translation_lang_id}] = cur_caption;

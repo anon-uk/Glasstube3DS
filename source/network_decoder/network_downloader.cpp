@@ -5,6 +5,9 @@
 
 #define MAX_CACHE_BLOCKS                                                                                               \
 	(var_is_new3ds ? NetworkStream::NEW3DS_MAX_CACHE_BLOCKS : NetworkStream::OLD3DS_MAX_CACHE_BLOCKS)
+static u64 stream_cache_cap(const NetworkStream *s) {
+	return s->cache_blocks_cap ? std::min<u64>(s->cache_blocks_cap, MAX_CACHE_BLOCKS) : MAX_CACHE_BLOCKS;
+}
 
 // --------------------------------
 // NetworkStream implementation
@@ -118,7 +121,7 @@ void NetworkStream::set_data(u64 block, std::vector<u8> data) {
 	// if you move it, it doesn't perform a copy which means you will never get a std::bad_alloc which used to happen before
 	downloaded_data[block] = std::move(data);
 
-	if (downloaded_data.size() > MAX_CACHE_BLOCKS) { // ensure it doesn't cache too much and run out of memory
+	if (downloaded_data.size() > stream_cache_cap(this)) { // ensure it doesn't cache too much and run out of memory
 		u64 read_head_block = read_head / BLOCK_SIZE;
 		if (std::next(downloaded_data.begin())->first < read_head_block) {
 			downloaded_data.erase(std::next(downloaded_data.begin()));
@@ -276,7 +279,7 @@ void NetworkStreamDownloader::downloader_thread() {
 			}
 
 			int forward_buffer_block_num =
-			    std::max<int>(2, (MAX_CACHE_BLOCKS - 1) * var_forward_buffer_ratio); // block #0 is always kept
+			    std::max<int>(2, (stream_cache_cap(streams[i]) - 1) * var_forward_buffer_ratio); // block #0 is always kept
 			u64 read_head_block = read_heads[i] / BLOCK_SIZE;
 			u64 first_not_downloaded_block = read_head_block;
 			while (first_not_downloaded_block < streams[i]->block_num &&
@@ -395,7 +398,8 @@ void NetworkStreamDownloader::downloader_thread() {
 			u64 run_blocks = 1;
 			u64 max_run = var_is_new3ds ? MAX_RUN_BLOCKS : 2;
 			if (cur_stream->ready && cur_stream->len) {
-				int forward_buffer_block_num = std::max<int>(2, (MAX_CACHE_BLOCKS - 1) * var_forward_buffer_ratio);
+				int forward_buffer_block_num =
+				    std::max<int>(2, (stream_cache_cap(cur_stream) - 1) * var_forward_buffer_ratio);
 				u64 window_end = read_heads[cur_stream_index] / BLOCK_SIZE + forward_buffer_block_num;
 				while (run_blocks < max_run && block_reading + run_blocks < cur_stream->block_num &&
 				       block_reading + run_blocks < window_end &&

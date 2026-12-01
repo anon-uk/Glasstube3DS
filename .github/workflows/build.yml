@@ -30,6 +30,8 @@ jobs:
         /tmp/host_tests/test_tile565
         c++ -std=c++17 -O1 -Wall -Wextra $SAN -Isource tests/host/test_frame_presenter.cpp -o /tmp/host_tests/test_frame_presenter
         /tmp/host_tests/test_frame_presenter
+        c++ -std=c++17 -O1 -Wall -Wextra $SAN -Isource tests/host/test_timedtext.cpp -o /tmp/host_tests/test_timedtext
+        /tmp/host_tests/test_timedtext
 
   build:
     needs: host-tests

@@ -13,6 +13,9 @@ struct NetworkStream {
 	static constexpr u64 BLOCK_SIZE = 0x40000; // 256 KiB
 	static constexpr u64 NEW3DS_MAX_CACHE_BLOCKS = 12 * 1000 * 1000 / BLOCK_SIZE;
 	static constexpr u64 OLD3DS_MAX_CACHE_BLOCKS = 4 * 1000 * 1000 / BLOCK_SIZE;
+	// Glasstube: audio-only streams cache at most this many blocks (2 MiB = minutes of AAC); 0 = the model default
+	static constexpr u64 AUDIO_MAX_CACHE_BLOCKS = 8;
+	u64 cache_blocks_cap = 0;
 	static constexpr int RETRY_CNT_MAX = 3; // Glasstube: was 1 (transport failures now back off between tries)
 	static u64 get_block_num(u64 size) { return (size + BLOCK_SIZE - 1) / BLOCK_SIZE; }
 

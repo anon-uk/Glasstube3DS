@@ -99,6 +99,7 @@ Result_with_string NetworkMultipleDecoder::init(std::string video_url, std::stri
 		    new NetworkStream(video_url + url_append, extract_stream_length(video_url), is_livestream, NULL);
 		NetworkStream *audio_stream =
 		    new NetworkStream(audio_url + url_append, extract_stream_length(audio_url), is_livestream, NULL);
+		audio_stream->cache_blocks_cap = NetworkStream::AUDIO_MAX_CACHE_BLOCKS; // Glasstube
 		streams = {video_stream, audio_stream};
 		downloader.add_stream(video_stream);
 		downloader.add_stream(audio_stream);
@@ -385,6 +386,7 @@ void NetworkMultipleDecoder::livestream_initer_thread_func() {
 			    new NetworkStream(video_url + url_prefix, extract_stream_length(video_url), is_livestream, NULL);
 			NetworkStream *audio_stream =
 			    new NetworkStream(audio_url + url_prefix, extract_stream_length(audio_url), is_livestream, NULL);
+			audio_stream->cache_blocks_cap = NetworkStream::AUDIO_MAX_CACHE_BLOCKS; // Glasstube
 			video_stream->disable_interrupt = audio_stream->disable_interrupt = true;
 			downloader->add_stream(video_stream);
 			downloader->add_stream(audio_stream);

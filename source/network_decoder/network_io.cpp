@@ -93,6 +93,19 @@ static size_t curl_receive_headers_callback_func(char *in_ptr, size_t, size_t le
 	}
 	return len;
 }
+// Glasstube: plain requests also reserve the body vector from Content-Length (capped at 4 MiB), so a 1 MiB range
+// response is not grown by repeated doubling (up to ~3x transient memory)
+static size_t curl_receive_headers_result_callback_func(char *in_ptr, size_t size, size_t len, void *user_data) {
+	NetworkResult *res = (NetworkResult *)user_data;
+	size_t r = curl_receive_headers_callback_func(in_ptr, size, len, &res->response_headers);
+	if (len > 15 && strncasecmp(in_ptr, "content-length:", 15) == 0) {
+		unsigned long long n = strtoull(std::string(in_ptr + 15, in_ptr + len).c_str(), NULL, 10);
+		if (n > 0 && n <= 4 * 1024 * 1024 && n > res->data.capacity() - res->data.size()) {
+			res->data.reserve(res->data.size() + (size_t)n);
+		}
+	}
+	return r;
+}
 // body-sink requests (HttpRequest::body_sink): headers are collected per response (a followed redirect's headers
 // are dropped at the next status line) and the body never touches NetworkResult::data
 struct NetworkSessionList::SinkContext {
@@ -256,7 +269,8 @@ void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkRes
 		curl_easy_setopt(curl, CURLOPT_HEADERDATA, sink_ctx);
 	} else {
 		curl_easy_setopt(curl, CURLOPT_WRITEDATA, &res->data);
-		curl_easy_setopt(curl, CURLOPT_HEADERDATA, &res->response_headers);
+		curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_receive_headers_result_callback_func);
+		curl_easy_setopt(curl, CURLOPT_HEADERDATA, res);
 	}
 	curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, request.method.c_str());
 	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, (long)request.follow_redirect);

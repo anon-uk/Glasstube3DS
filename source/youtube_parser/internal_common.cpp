@@ -87,8 +87,10 @@ bool ends_with(const std::string &str, const std::string &pattern) {
 std::string url_decode(std::string input) {
 	std::string res;
 	for (size_t i = 0; i < input.size(); i++) {
-		if (input[i] == '%') {
-			res.push_back((char)stoi(input.substr(i + 1, 2), nullptr, 16));
+		if (input[i] == '%' && i + 2 < input.size() && isxdigit((unsigned char)input[i + 1]) &&
+		    isxdigit((unsigned char)input[i + 2])) {
+			// Glasstube: stoi aborted the app (no exceptions) on a stray '%' or a non-hex escape
+			res.push_back((char)strtol(input.substr(i + 1, 2).c_str(), nullptr, 16));
 			i += 2;
 		} else {
 			res.push_back(input[i]);
