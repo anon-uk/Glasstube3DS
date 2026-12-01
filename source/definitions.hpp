@@ -21,7 +21,7 @@
 #define DEF_SWKBD_MAX_DIC_WORDS 128
 #define DEF_CHECK_INTERNET_URL (std::string) "https://connectivitycheck.gstatic.com/generate_204"
 #ifdef DEF_DIAG_BUILD
-#define DEF_CURRENT_APP_VER (std::string) "0.2.2"
+#define DEF_CURRENT_APP_VER (std::string) "0.3.0"
 #else
 #define DEF_CURRENT_APP_VER (std::string) "Beta 34.1"
 #endif
@@ -30,8 +30,8 @@
 // version is MINOR << 10 | MICRO). Set by the Makefile; never compared with DEF_CURRENT_APP_VER (display only).
 #ifndef OPENTUBE_VERSION_MAJOR
 #define OPENTUBE_VERSION_MAJOR 0
-#define OPENTUBE_VERSION_MINOR 2
-#define OPENTUBE_VERSION_MICRO 2
+#define OPENTUBE_VERSION_MINOR 3
+#define OPENTUBE_VERSION_MICRO 0
 #endif
 #define GITHUB_URL std::string("https://github.com/anon-uk/Glasstube3DS")
 #define UPSTREAM_URL std::string("https://github.com/erievs/FourthTube")

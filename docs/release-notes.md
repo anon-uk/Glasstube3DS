@@ -1,13 +1,57 @@
-## Glasstube 0.2.2
+## Glasstube 0.3.0
 
 A fork of [OpenTube](https://github.com/krsvc/OpenTube) v0.16.2, which is a fork of [FourthTube](https://github.com/erievs/FourthTube).
 
 ### Install with FBI
 Open **Remote Install > Scan QR Code** in FBI and scan this code (also attached as `install-qr.png`), or download `Glasstube.cia` and install it from the SD card.
 
-![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.2.2/docs/images/install-qr.png)
+![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.3.0/docs/images/install-qr.png)
 
 Glasstube installs as its own title (`000400000BF7A300`) next to FourthTube and OpenTube. On first start it copies an existing OpenTube data folder (`/3ds/opentube/`) once into `/3ds/Glasstube/`. The OpenTube folder is only read, never changed.
+
+### New in 0.3.0
+Fixes from a full code audit.
+
+**Crashes, leaks and races**
+- Every network request leaked its header list; it is now freed.
+- FFmpeg's worker threads were created detached but joined afterwards, a use-after-free. They are now joinable. `pthread_once` could also run its setup twice.
+- A failed livestream fragment leaked its demuxer, and a lock was released without being held.
+- Thumbnail lookups and the session-list registry are now locked; a freed OAuth session list is no longer touched at exit.
+- Smaller fixes:
+  - an out-of-memory texture path no longer crashes
+  - an out-of-bounds read in the on-screen log is fixed
+  - CPU-limit removal is guarded
+  - the previous touch Y position used the X value
+  - the stream-info error check tested the wrong value
+
+**Audio**
+- 48 kHz audio played about 8.8% too fast and mono was fed as stereo. The filter now outputs at the stream's own rate and layout.
+- Audio buffers are flushed from the CPU cache before the DSP reads them. Their timestamps are set before queueing, and buffers are reused instead of reallocated each time.
+- The last 1 to 2 seconds of a video are no longer cut off at the end (autoplay, loop).
+
+**Network, loading and seeking**
+- An in-flight download is dropped when you seek away from it.
+- Seeking can step back up to 10 s to find a keyframe (was 3 s), and the video thread no longer holds a seek up for up to 100 ms.
+- Video pages load faster:
+  - visitor data is cached for 30 minutes instead of fetched before every video
+  - request templates no longer compile regular expressions (about 24 per video load)
+- When signed in, a video with no playable stream now retries with the other client, as unplayable videos already did.
+- Searches with quotes or backslashes work, and unknown result types no longer fail the whole search.
+
+**Security**
+- Sign-in traffic (token requests and requests carrying your login) now verifies Google's certificate against bundled Google Trust Services roots.
+- The saved login file uses a fresh random encryption IV each time it is saved. Older files still load.
+
+**Interface**
+- Startup shows a "Connecting to Wi-Fi" screen instead of up to 22 s of black screen. Press B to start offline.
+- Thumbnails appear as soon as they load, including in Downloads.
+- The theme picker is a 3 x 2 grid, so names are no longer cut off.
+
+**Memory and build**
+- Old 3DS video textures use 1.5 MiB instead of 6 MiB.
+- The unused file explorer thread is no longer started.
+- Watch history keeps video lengths.
+- CI runs the host tests with AddressSanitizer and UBSan before building, and the binary checks always run.
 
 ### Fixed in 0.2.2
 - **Random playback stops, reloads, and cache-eviction crashes:** reading a block evicted between the availability check and the read now waits for re-download instead of hitting an abort or reporting a false EOF; transient HTTP errors (`408`/`425`/`429`/`5xx`) and size mismatches now retry with backoff; periodic demuxer reinits retry instead of failing playback on the first hiccup; Old 3DS range requests are capped to 512 KiB.

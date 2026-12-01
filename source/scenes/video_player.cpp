@@ -3773,8 +3773,9 @@ debug_info_view =
 				    }
 
 				    if (type == NetworkMultipleDecoder::PacketType::EoF) {
-					    // wait for the audio buffer to be empty
-					    if (audio_only_mode) {
+					    // wait for the audio buffer to be empty. Glasstube: for video too, the first time EOF is seen
+					    // (pausing / autoplay / loop cut the last 1-2 s of sound that was still queued)
+					    if (audio_only_mode || !eof_reached) {
 						    while ((audio_worker::busy() || !Util_speaker_is_buffer_empty(0)) && vid_play_request &&
 						           !vid_seek_request && !vid_change_video_request && !should_suspend_decoding &&
 						           vid_thread_run) {
