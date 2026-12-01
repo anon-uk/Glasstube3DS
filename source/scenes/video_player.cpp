@@ -96,7 +96,9 @@ std::string cur_displaying_url = "";
 std::string cur_playing_url = "";
 std::string vid_video_format = "n/a";
 std::string vid_audio_format = "n/a";
-constexpr int VID_TEX_SIZE = 1024;
+// Glasstube: video texture edge. Old 3DS plays at most 240p (426x240, or 240x426 portrait), which fits 512x512:
+// 3 slots take 1.5 MiB of linear memory instead of 6 MiB. New 3DS keeps 1024 (480p portrait is 480x854).
+static int VID_TEX_SIZE = 1024;
 // Glasstube frame presenter. The convert thread uploads decoded frames up to ~45 ms ahead into free texture slots
 // and queues them; at every display frame the main thread shows the queued frame whose time has come on the audio
 // clock (at most one new frame per vsync, so no frame is skipped). This replaces "upload when due, show at whatever
@@ -787,6 +789,7 @@ debug_info_view =
     vid_convert_time = 0;
 
     for (int i = 0; i < present::SLOTS; i++) {
+	    VID_TEX_SIZE = var_is_new3ds ? 1024 : 512;
 	    result = Draw_c2d_image_init(&present::image[i], VID_TEX_SIZE, VID_TEX_SIZE, GPU_RGB565);
 	    if (result.code != 0) {
 		    Util_err_set_error_message(DEF_ERR_OUT_OF_LINEAR_MEMORY_STR, "", DEF_SAPP0_INIT_STR,
@@ -4099,7 +4102,7 @@ debug_info_view =
 						    while (pts - cur_sound_pos > present::UPLOAD_AHEAD && vid_play_request &&
 						           !vid_seek_request && !vid_change_video_request) {
 							    double sleep_microseconds =
-							        std::min(0.1, (pts - cur_sound_pos - present::UPLOAD_AHEAD + 0.0015) /
+							        std::min(0.01, (pts - cur_sound_pos - present::UPLOAD_AHEAD + 0.0015) /
 							                          network_decoder.get_tempo()) *
 							        1000000;
 							    usleep(sleep_microseconds);

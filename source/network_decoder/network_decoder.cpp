@@ -1488,7 +1488,11 @@ Result_with_string NetworkDecoder::seek(s64 microseconds) {
 	if (is_av_separate()) {
 		int ffmpeg_result = avformat_seek_file(io->format_context[VIDEO], -1, min_ts, microseconds, max_ts,
 		                                       AVSEEK_FLAG_FRAME); // AVSEEK_FLAG_FRAME <- ?
-		for (int i = 2; i <= 3 && ffmpeg_result < 0; i++) {        // retry with wider range backward
+		// retry with a wider range backward; Glasstube: up to 10 s (was 3 s; YouTube DASH keyframes are often 5 s apart)
+		for (int i : {2, 3, 5, 7, 10}) {
+			if (ffmpeg_result >= 0) {
+				break;
+			}
 			min_ts = std::max<s64>(0, microseconds - i * 1000000);
 			ffmpeg_result =
 			    avformat_seek_file(io->format_context[VIDEO], -1, min_ts, microseconds, max_ts, AVSEEK_FLAG_FRAME);
@@ -1609,7 +1613,11 @@ Result_with_string NetworkDecoder::seek(s64 microseconds) {
 	} else {
 		int ffmpeg_result = avformat_seek_file(io->format_context[BOTH], -1, min_ts, microseconds, max_ts,
 		                                       AVSEEK_FLAG_FRAME); // AVSEEK_FLAG_FRAME <- ?
-		for (int i = 2; i <= 3 && ffmpeg_result < 0; i++) {        // retry with wider range backward
+		// retry with a wider range backward; Glasstube: up to 10 s (was 3 s; YouTube DASH keyframes are often 5 s apart)
+		for (int i : {2, 3, 5, 7, 10}) {
+			if (ffmpeg_result >= 0) {
+				break;
+			}
 			min_ts = std::max<s64>(0, microseconds - i * 1000000);
 			ffmpeg_result =
 			    avformat_seek_file(io->format_context[BOTH], -1, min_ts, microseconds, max_ts, AVSEEK_FLAG_FRAME);

@@ -62,8 +62,8 @@ static bool parse_searched_item(RJson content, std::vector<YouTubeSuccinctItem> 
 	} else if (content.has_key("gridShelfViewModel")) {
 		debug_warning("Skipped gridShelfViewModel");
 	} else {
-		debug_warning("Error: Unexpected content structure");
-		success = false;
+		// Glasstube: skip renderers this parser does not know instead of failing the whole search
+		debug_warning("Skipped unknown search renderer");
 	}
 
 	return success;
@@ -109,6 +109,22 @@ YouTubeSearchResult youtube_load_search(std::string url) {
 		}
 	}
 	query_word = new_query_word;
+	// Glasstube: the query goes into a JSON string literal; quotes, backslashes and control characters broke it
+	{
+		std::string escaped;
+		for (unsigned char c : query_word) {
+			if (c == '"' || c == '\\') {
+				escaped.push_back('\\'), escaped.push_back(c);
+			} else if (c < 0x20) {
+				char buf[8];
+				snprintf(buf, sizeof(buf), "\\u%04x", c);
+				escaped += buf;
+			} else {
+				escaped.push_back(c);
+			}
+		}
+		query_word = escaped;
+	}
 
 	std::string post_content =
 	    R"({"context": {"client": {"hl": "%0", "gl": "%1", "clientName": "MWEB", "clientVersion": "2.20241202.07.00"}}, "query": ")" +

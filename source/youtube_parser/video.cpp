@@ -552,6 +552,26 @@ static std::string extractVisitorData() {
 	}
 }
 
+// Glasstube: visitor data was fetched (a sequential round trip) before every video page; reuse it for 30 minutes
+static std::string cached_visitor_data() {
+	static Mutex lock;
+	static std::string value;
+	static u64 fetched_at = 0;
+	lock.lock();
+	u64 now = osGetTime();
+	if (value.empty() || now - fetched_at > 30 * 60 * 1000) {
+		lock.unlock();
+		std::string fresh = extractVisitorData(); // network outside the lock
+		lock.lock();
+		if (!fresh.empty()) {
+			value = fresh, fetched_at = now;
+		}
+	}
+	std::string res = value;
+	lock.unlock();
+	return res;
+}
+
 YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history) {
 	YouTubeVideoDetail res;
 
@@ -564,7 +584,7 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 	std::string playlist_id = youtube_get_playlist_id_by_url(url);
 
 	std::string video_content;
-	std::string visitor_data = extractVisitorData();
+	std::string visitor_data = cached_visitor_data();
 
 	// Use Android VR client when authenticated, regardless of var_player_response setting
 	bool use_android_vr = OAuth::is_authenticated();
@@ -684,7 +704,11 @@ YouTubeVideoDetail youtube_load_video_page(std::string url, bool record_history)
 		}
 
 		// Fallback: If Android VR with auth returns UNPLAYABLE, retry with unauthenticated Android
-		if (use_android_vr && res.playability_status == "UNPLAYABLE") {
+		// Glasstube: also LOGIN_REQUIRED / ERROR, or a player response without any playable stream
+		bool no_streams = res.video_stream_urls.empty() && res.both_stream_url.empty() && res.audio_stream_url.empty() &&
+		                  !res.is_upcoming;
+		if (use_android_vr && (res.playability_status == "UNPLAYABLE" || res.playability_status == "LOGIN_REQUIRED" ||
+		                       res.playability_status == "ERROR" || no_streams)) {
 			debug_info("Fallback to unauthenticated Android Client");
 
 			std::string fallback_content =

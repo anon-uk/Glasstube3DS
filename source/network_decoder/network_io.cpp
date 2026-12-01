@@ -338,7 +338,7 @@ CURLMcode NetworkSessionList::curl_perform_requests() {
 			return res;
 		}
 		if (running_request_num) {
-			curl_multi_poll(curl_multi, NULL, 0, 1000, NULL); // short: an exit request is noticed within ~1 s
+			curl_multi_poll(curl_multi, NULL, 0, 100, NULL); // short: exit / abort requests are noticed within ~0.1 s
 		}
 		if (exiting) {
 			for (auto &i : curl_requests) {

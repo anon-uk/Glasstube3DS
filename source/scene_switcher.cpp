@@ -201,7 +201,8 @@ bool Menu_init(void) {
 	}
 #endif
 
-	Util_expl_init();
+	// Glasstube: the file explorer is never shown (Util_expl_set_show_flag has no caller); its thread is not started
+	// Util_expl_init();
 	Extfont_init();
 	for (int i = 0; i < FONT_BLOCK_NUM; i++) {
 		Extfont_request_extfont_status(i, true);
@@ -386,7 +387,7 @@ void Menu_exit(void) {
 	Liked_exit();
 	// add here
 
-	Util_expl_exit();
+	// Util_expl_exit(); (not started, see Util_expl_init above)
 	Extfont_exit();
 
 	thumbnail_downloader_thread_exit_request();

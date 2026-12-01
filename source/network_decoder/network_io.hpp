@@ -77,6 +77,11 @@ struct HttpRequest { // including https
 		return res;
 	}
 
+	HttpRequest with_should_abort(std::function<bool()> abort) const {
+		HttpRequest res = *this;
+		res.should_abort = abort;
+		return res;
+	}
 	HttpRequest with_on_finish_callback(on_finish_callback_t on_finish) const {
 		HttpRequest res = *this;
 		res.on_finish = on_finish;
