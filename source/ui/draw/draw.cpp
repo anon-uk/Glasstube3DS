@@ -251,10 +251,8 @@ Result_with_string Draw_c2d_image_init(Image_data *c2d_image, int tex_size_x, in
 		linearFree_concurrent(c2d_image->c2d.tex);
 		c2d_image->subtex = NULL;
 		c2d_image->c2d.tex = NULL;
-		c2d_image->c2d.subtex = NULL;
 		result.code = DEF_ERR_OUT_OF_LINEAR_MEMORY;
 		result.string = DEF_ERR_OUT_OF_LINEAR_MEMORY_STR;
-		return result; // Glasstube: went on to C3D_TexInit(NULL, ...)
 	}
 	c2d_image->c2d.subtex = c2d_image->subtex;
 

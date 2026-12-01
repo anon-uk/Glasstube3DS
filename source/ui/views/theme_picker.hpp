@@ -26,14 +26,11 @@ struct ThemePickerView : public FixedSizeView {
 		this->on_change = on_change;
 		return this;
 	}
-	// Glasstube: 3 x 2 grid (six cards in one row truncated every name)
-	static constexpr int COLS = 3;
 	void card_rect(int i, float *x, float *y, float *w, float *h) const {
-		const int rows = (THEME_COUNT + COLS - 1) / COLS;
-		*w = (x1 - x0 - SIDE * 2 - GAP * (COLS - 1)) / COLS;
-		*h = (y1 - y0 - TITLE_H - 4 - GAP * (rows - 1)) / rows;
-		*x = x0 + SIDE + (i % COLS) * (*w + GAP);
-		*y = y0 + TITLE_H + (i / COLS) * (*h + GAP);
+		*w = (x1 - x0 - SIDE * 2 - GAP * (THEME_COUNT - 1)) / THEME_COUNT;
+		*h = y1 - y0 - TITLE_H - 4;
+		*x = x0 + SIDE + i * (*w + GAP);
+		*y = y0 + TITLE_H;
 	}
 	int card_at(int tx, int ty) const {
 		for (int i = 0; i < THEME_COUNT; i++) {

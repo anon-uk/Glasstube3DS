@@ -182,8 +182,7 @@ std::vector<SubscriptionChannel> get_oauth_subscribed_channels() {
 		}
 	}
 
-	rapidjson::Document browse_root;
-	RJson data = OAuth::fetch_browse_data(browse_root, "FEchannels");
+	RJson data = OAuth::fetch_browse_data("FEchannels");
 	if (!data.is_valid()) {
 		logger.error("oauth-subsc", "fetch failed");
 		return result;

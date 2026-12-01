@@ -1,5 +1,9 @@
 # Roadmap: what is left after 0.3.0
 
+> **Note (0.3.1):** 0.3.0 had problems on real hardware and was reverted. 0.3.1 is the 0.2.2 code again, so the items
+> this file describes as done in 0.3.0 are **not** in the current code. They can be re-applied one at a time from the
+> 0.3.0 commits (`git log v0.2.2..v0.3.0`), each tested on hardware before the next.
+
 Status of the "System & App Improvement Roadmap" audit (written against v0.2.2). Everything in Phase 1 is fixed in
 0.3.0 except one deliberately skipped item (`mvd_first`, see "Needs hardware testing first"). This file lists what is
 **not** done and how to do each item. Paths are repository-relative.

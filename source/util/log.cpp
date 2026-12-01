@@ -15,7 +15,7 @@ void Logger::log(LogLevel level, const std::string &str) {
 	}
 	logs.push_back({acc_time, level, std::string(time_str) + " " + str.substr(0, 120)});
 	if (logs.size() > MAX_BUFFERED_LINES) {
-		logs.pop_front(), draw_offset_y = std::max(0, draw_offset_y - 1); // Glasstube: could reach -1 (logs[-1])
+		logs.pop_front(), draw_offset_y--;
 	}
 	if (draw_enabled) {
 		var_need_refresh = true;

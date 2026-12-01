@@ -1,8 +1,6 @@
 #pragma once
 #include <string>
 
-#include "rapidjson/document.h"
-
 class RJson;
 
 namespace OAuth {
@@ -46,8 +44,6 @@ void save_tokens();
 void load_tokens();
 
 void fetch_library_data();
-// Glasstube: the result lives in the caller's `root` (was a shared static Document, overwritten by a concurrent call)
-RJson fetch_browse_data(rapidjson::Document &root, const std::string &browse_id);
-RJson fetch_browse_data_with_continuation(rapidjson::Document &root, const std::string &browse_id,
-                                          const std::string &continuation_token);
+RJson fetch_browse_data(const std::string &browse_id);
+RJson fetch_browse_data_with_continuation(const std::string &browse_id, const std::string &continuation_token);
 } // namespace OAuth

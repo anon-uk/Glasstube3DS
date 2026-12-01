@@ -409,27 +409,14 @@ void NetworkStreamDownloader::downloader_thread() {
 			u64 expected_len = end - start;
 
 			auto &session_list = cur_stream->session_list ? *cur_stream->session_list : thread_network_session_list;
-			// Glasstube: give up an in-flight range as soon as it is no longer wanted (stream closed, app exit, or the
-			// reader seeked well outside it) instead of finishing up to 1 MiB first; an abort is not a failure
-			bool aborted = false;
-			auto should_abort = [this, cur_stream, start, end, &aborted]() {
-				u64 head = cur_stream->read_head;
-				bool off_range = cur_stream->ready && (head + 2 * BLOCK_SIZE < start || head >= end + 2 * BLOCK_SIZE);
-				aborted = thread_exit_requested || cur_stream->quit_request || off_range;
-				return aborted;
-			};
 			// length not sure -> use Range header to get the size (slower)
 			auto result =
 			    cur_stream->len == 0
 			        ? session_list.perform(HttpRequest::GET(
 			              cur_stream->url,
-			              {{"Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end - 1)}}).with_should_abort(should_abort))
+			              {{"Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end - 1)}}))
 			        : session_list.perform(HttpRequest::GET(
-			              cur_stream->url + "&range=" + std::to_string(start) + "-" + std::to_string(end - 1), {})
-			                                   .with_should_abort(should_abort));
-			if (aborted && result.fail) {
-				continue; // the next round picks the block the reader needs now
-			}
+			              cur_stream->url + "&range=" + std::to_string(start) + "-" + std::to_string(end - 1), {}));
 			if (result.redirected_url != "") {
 				cur_stream->url = remove_url_parameter(result.redirected_url, "range");
 			}

@@ -1,4 +1,3 @@
-extern bool var_need_refresh;
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "thumbnail_loader.hpp"
@@ -145,10 +144,7 @@ bool thumbnail_is_available(int handle) {
 	if (handle == -1) {
 		return false;
 	}
-	resource_lock.lock(); // Glasstube: `requests` can be reallocated by thumbnail_request() on another thread
-	std::string url = requests[handle].url;
-	resource_lock.unlock();
-	return thumbnail_is_available(url);
+	return thumbnail_is_available(requests[handle].url); // TODO : lock
 }
 
 int thumbnail_get_status_code(const std::string &url) {
@@ -164,10 +160,7 @@ int thumbnail_get_status_code(int handle) {
 	if (handle == -1) {
 		return false;
 	}
-	resource_lock.lock();
-	std::string url = requests[handle].url;
-	resource_lock.unlock();
-	return thumbnail_get_status_code(url);
+	return thumbnail_get_status_code(requests[handle].url);
 }
 
 void thumbnail_get_dimensions(int handle, int *width, int *height) {
@@ -480,7 +473,6 @@ void thumbnail_downloader_thread_func(void *arg) {
 							requested_urls[info.url].is_loaded = true;
 							requested_urls[info.url].data = {w, h, texture_w, texture_h, result_image};
 							stored = true;
-							var_need_refresh = true; // Glasstube: show it now (eco mode redraws only on request)
 						}
 						resource_lock.unlock();
 					}

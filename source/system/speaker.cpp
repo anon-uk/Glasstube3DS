@@ -4,7 +4,6 @@
 
 ndspWaveBuf util_ndsp_buffer[24][BUFFER_SIZE];
 double util_ndsp_buffer_timestamp[24][BUFFER_SIZE]; // {pts, sample rate}
-static u32 util_ndsp_buffer_capacity[24][BUFFER_SIZE]; // bytes held by data_vaddr (Glasstube: reused, not freed per add)
 
 void Util_speaker_init(int play_ch, int music_ch, int sample_rate) {
 	float mix[12] = {
@@ -27,7 +26,6 @@ void Util_speaker_init(int play_ch, int music_ch, int sample_rate) {
 	memset(util_ndsp_buffer[play_ch], 0, sizeof(util_ndsp_buffer[play_ch]));
 	for (int i = 0; i < BUFFER_SIZE; i++) {
 		util_ndsp_buffer[play_ch][i].data_vaddr = NULL;
-		util_ndsp_buffer_capacity[play_ch][i] = 0;
 	}
 }
 
@@ -49,29 +47,21 @@ Result_with_string Util_speaker_add_buffer(int play_ch, int music_ch, u8 *buffer
 		return result;
 	}
 
-	// Glasstube: the slot keeps its linear buffer and only grows it (was a linearAlloc + linearFree per buffer)
-	u32 bytes = (u32)size * music_ch;
-	if (!util_ndsp_buffer[play_ch][free_queue].data_vaddr || util_ndsp_buffer_capacity[play_ch][free_queue] < bytes) {
-		linearFree_concurrent((void *)util_ndsp_buffer[play_ch][free_queue].data_vaddr);
-		util_ndsp_buffer_capacity[play_ch][free_queue] = 0;
-		u32 cap = bytes < 0x4000 ? 0x4000 : bytes;
-		util_ndsp_buffer[play_ch][free_queue].data_vaddr = (u8 *)linearAlloc_concurrent(cap);
-		if (util_ndsp_buffer[play_ch][free_queue].data_vaddr == NULL) {
-			result.code = DEF_ERR_OUT_OF_LINEAR_MEMORY;
-			result.string = DEF_ERR_OUT_OF_LINEAR_MEMORY_STR;
-			return result;
-		}
-		util_ndsp_buffer_capacity[play_ch][free_queue] = cap;
+	linearFree_concurrent((void *)util_ndsp_buffer[play_ch][free_queue].data_vaddr);
+	util_ndsp_buffer[play_ch][free_queue].data_vaddr = NULL;
+	util_ndsp_buffer[play_ch][free_queue].data_vaddr = (u8 *)linearAlloc_concurrent(size * music_ch);
+	if (util_ndsp_buffer[play_ch][free_queue].data_vaddr == NULL) {
+		result.code = DEF_ERR_OUT_OF_LINEAR_MEMORY;
+		result.string = DEF_ERR_OUT_OF_LINEAR_MEMORY_STR;
+		return result;
 	}
 
-	memcpy((void *)util_ndsp_buffer[play_ch][free_queue].data_vaddr, buffer, bytes);
-	// the DSP reads this memory by DMA: write the CPU cache back first (ndspChnWaveBufAdd does not)
-	DSP_FlushDataCache((const void *)util_ndsp_buffer[play_ch][free_queue].data_vaddr, bytes);
+	memcpy((void *)util_ndsp_buffer[play_ch][free_queue].data_vaddr, buffer, size * music_ch);
 
 	util_ndsp_buffer[play_ch][free_queue].nsamples = size / 2;
-	// timestamp before the buffer is queued: the clock may read it as soon as the DSP starts playing it
-	util_ndsp_buffer_timestamp[play_ch][free_queue] = pts;
 	ndspChnWaveBufAdd(play_ch, &util_ndsp_buffer[play_ch][free_queue]);
+
+	util_ndsp_buffer_timestamp[play_ch][free_queue] = pts;
 	return result;
 }
 
@@ -125,7 +115,6 @@ void Util_speaker_exit(int play_ch) {
 	for (int i = 0; i < BUFFER_SIZE; i++) {
 		linearFree_concurrent((void *)util_ndsp_buffer[play_ch][i].data_vaddr);
 		util_ndsp_buffer[play_ch][i].data_vaddr = NULL;
-		util_ndsp_buffer_capacity[play_ch][i] = 0;
 	}
 }
 

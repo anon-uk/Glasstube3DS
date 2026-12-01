@@ -1,5 +1,3 @@
-#include <algorithm>
-#include <strings.h>
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "util/freeze_diag.hpp"
@@ -17,22 +15,13 @@
 static volatile bool exiting = false;
 
 static std::vector<NetworkSessionList *> deinit_list;
-static Mutex deinit_list_lock; // init()/deinit() run on many threads (Glasstube)
 
 void NetworkSessionList::init() {
 	inited = true;
-	deinit_list_lock.lock();
-	if (std::find(deinit_list.begin(), deinit_list.end(), this) == deinit_list.end()) {
-		deinit_list.push_back(this);
-	}
-	deinit_list_lock.unlock();
+	deinit_list.push_back(this);
 }
 void NetworkSessionList::deinit() {
 	inited = false;
-	// a deinited list (e.g. OAuth::exit) must not stay registered: at_exit() would touch it after it is gone
-	deinit_list_lock.lock();
-	deinit_list.erase(std::remove(deinit_list.begin(), deinit_list.end(), this), deinit_list.end());
-	deinit_list_lock.unlock();
 
 	// curl cleanup
 	if (curl_multi) {
@@ -44,13 +33,10 @@ void NetworkSessionList::init_owned() { inited = true; }
 void NetworkSessionList::cleanup_owned() { deinit(); }
 void NetworkSessionList::exit_request() { exiting = true; }
 void NetworkSessionList::at_exit() {
-	deinit_list_lock.lock();
-	std::vector<NetworkSessionList *> lists = deinit_list;
-	deinit_list.clear();
-	deinit_list_lock.unlock();
-	for (auto session_list : lists) {
+	for (auto session_list : deinit_list) {
 		session_list->deinit();
 	}
+	deinit_list.clear();
 }
 
 static std::string remove_leading_whitespaces(std::string str) {
@@ -169,41 +155,6 @@ static int curl_debug_callback_func(CURL *handle, curl_infotype type, char *data
 	return 0;
 }
 
-// Glasstube: requests carrying OAuth credentials (the token endpoints, or an Authorization header) verify the server
-// against the bundled Google Trust Services roots; they used to go out with peer verification off like everything
-// else. Other requests keep the old behaviour so a wrong console clock cannot break browsing and playback.
-static std::string google_roots_pem;
-static Mutex google_roots_lock;
-static bool google_roots_loaded = false;
-static const std::string &google_roots() {
-	google_roots_lock.lock();
-	if (!google_roots_loaded) {
-		google_roots_loaded = true;
-		FILE *f = fopen("romfs:/cert/google_roots.pem", "rb");
-		if (f) {
-			char buf[4096];
-			size_t n;
-			while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-				google_roots_pem.append(buf, n);
-			}
-			fclose(f);
-		}
-	}
-	google_roots_lock.unlock();
-	return google_roots_pem;
-}
-static bool carries_credentials(const HttpRequest &request) {
-	if (request.url.find("/o/oauth2/") != std::string::npos) {
-		return true;
-	}
-	for (auto &h : request.headers) {
-		if (strcasecmp(h.first.c_str(), "Authorization") == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
 void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkResult *res) {
 	if (!curl_multi) {
 		curl_multi = curl_multi_init();
@@ -212,18 +163,6 @@ void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkRes
 	CURL *curl;
 	curl = curl_easy_init();
 	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-	if (carries_credentials(request)) {
-		const std::string &roots = google_roots();
-		if (!roots.empty()) {
-			struct curl_blob ca;
-			ca.data = (void *)roots.data();
-			ca.len = roots.size();
-			ca.flags = CURL_BLOB_COPY;
-			curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &ca);
-			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-		}
-	}
 	curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 102400L);
 	curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "br");
 	curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
@@ -270,7 +209,7 @@ void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkRes
 	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, request_headers_list);
 
 	curl_multi_add_handle(curl_multi, curl);
-	curl_requests.push_back({curl, res, curl_errbuf, request.url, request.on_finish, sink_ctx, request_headers_list});
+	curl_requests.push_back({curl, res, curl_errbuf, request.url, request.on_finish, sink_ctx});
 }
 CURLMcode NetworkSessionList::curl_perform_requests() {
 	auto read_multi_info = [this]() {
@@ -338,7 +277,7 @@ CURLMcode NetworkSessionList::curl_perform_requests() {
 			return res;
 		}
 		if (running_request_num) {
-			curl_multi_poll(curl_multi, NULL, 0, 100, NULL); // short: exit / abort requests are noticed within ~0.1 s
+			curl_multi_poll(curl_multi, NULL, 0, 1000, NULL); // short: an exit request is noticed within ~1 s
 		}
 		if (exiting) {
 			for (auto &i : curl_requests) {
@@ -358,7 +297,6 @@ void NetworkSessionList::curl_clear_requests() {
 		// aborted" on exit): the buffer must outlive curl_easy_cleanup()
 		curl_multi_remove_handle(curl_multi, i.curl);
 		curl_easy_cleanup(i.curl);
-		curl_slist_free_all(i.headers); // Glasstube: leaked on every request before
 		free(i.errbuf);
 		delete i.sink_ctx;
 	}
@@ -386,7 +324,7 @@ std::vector<NetworkResult> NetworkSessionList::perform(const std::vector<HttpReq
 	std::vector<NetworkResult> results(requests.size());
 
 	if (!this->inited) {
-		for (auto &result : results) { // by reference: the copy discarded fail/error
+		for (auto result : results) {
 			result.fail = true;
 			result.error = "invalid session list";
 		}

@@ -316,8 +316,7 @@ void old_fixture() {
 }
 
 // consumers / workers / diagnostics that must never start before (or without) an admitted data root
-// Glasstube: the file explorer thread is no longer started (never shown); Extfont_init is the first worker
-const char *const AFTER_GATE[] = {"Extfont_init",    "thread:menu_worker", "Sem_init",
+const char *const AFTER_GATE[] = {"Util_expl_init",       "Extfont_init",    "thread:menu_worker", "Sem_init",
                                   "History_init",         "Downloads_start", "Liked_init",         "Home_init",
                                   "thread:thumbnail",     "thread:async",    "thread:misc",        "Updater_start",
                                   "freeze_watchdog_start"};
@@ -387,7 +386,7 @@ void scenario_fresh() {
 	expect_started("fresh", rc);
 	CHECK(exists(g_sd + "/3ds/Glasstube/glasstube_data_root.txt") && !exists(g_sd + "/3ds/Glasstube.partial"),
 	      "fresh: data root created through the start-up glue");
-	CHECK(idx("Draw_init") < idx("Extfont_init"), "fresh: drawing is up before the first worker");
+	CHECK(idx("Draw_init") < idx("Util_expl_init"), "fresh: drawing is up before the first worker");
 	auto before = tree(g_sd);
 	rc = start_app();
 	expect_started("fresh relaunch", rc);
@@ -414,7 +413,7 @@ void scenario_migrate() {
 			break;
 		}
 	}
-	CHECK(first_frame_after_gate >= 0 && first_frame_after_gate < idx("Extfont_init"),
+	CHECK(first_frame_after_gate >= 0 && first_frame_after_gate < idx("Util_expl_init"),
 	      "migrate: the copy (progress frames) runs before the first worker");
 	put(g_sd + "/3ds/opentube/settings.txt", "<theme>slate</theme>\n"); // rollback use of v0.16.1
 	auto new_before = tree(g_sd + "/3ds/Glasstube");

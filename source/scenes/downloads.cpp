@@ -628,7 +628,6 @@ void Downloads_resume(std::string arg) {
 }
 
 void Downloads_draw(void) {
-	thumbnail_set_active_scene(SceneType::DOWNLOADS); // Glasstube: its thumbnails got no active-scene priority
 	Hid_info key;
 	Util_hid_query_key_state(&key);
 

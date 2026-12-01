@@ -848,8 +848,7 @@ static void load_oauth_subscription_feed(void *) {
 	resource_lock.unlock();
 
 	add_cpu_limit(ADDITIONAL_CPU_LIMIT);
-	rapidjson::Document browse_root;
-	RJson data = OAuth::fetch_browse_data(browse_root, "FEsubscriptions");
+	RJson data = OAuth::fetch_browse_data("FEsubscriptions");
 	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
 
 	logger.info("home/oauth_feed", "truncate/view creation start");
@@ -991,9 +990,7 @@ static void load_oauth_subscription_feed_more(void *) {
 	}
 
 	add_cpu_limit(ADDITIONAL_CPU_LIMIT);
-	rapidjson::Document browse_root;
-	RJson data =
-	    OAuth::fetch_browse_data_with_continuation(browse_root, "FEsubscriptions", oauth_feed_continuation_token);
+	RJson data = OAuth::fetch_browse_data_with_continuation("FEsubscriptions", oauth_feed_continuation_token);
 	remove_cpu_limit(ADDITIONAL_CPU_LIMIT);
 
 	std::vector<View *> new_oauth_feed_video_views;

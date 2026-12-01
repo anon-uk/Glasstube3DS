@@ -100,17 +100,3 @@ std::string convert_url_to_mobile(std::string url);
 std::string convert_url_to_desktop(std::string url);
 } // namespace youtube_parser
 using namespace youtube_parser;
-
-// Glasstube: literal placeholder substitution for request templates (was std::regex_replace: a regex compiled per call,
-// slow on the 3DS, and '$' in a value was taken as a back-reference)
-inline std::string str_replace_all(std::string s, const std::string &from, const std::string &to) {
-	if (from.empty()) {
-		return s;
-	}
-	size_t pos = 0;
-	while ((pos = s.find(from, pos)) != std::string::npos) {
-		s.replace(pos, from.size(), to);
-		pos += to.size();
-	}
-	return s;
-}
