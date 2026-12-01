@@ -77,6 +77,11 @@ struct HttpRequest { // including https
 		return res;
 	}
 
+	HttpRequest with_should_abort(std::function<bool()> abort) const {
+		HttpRequest res = *this;
+		res.should_abort = abort;
+		return res;
+	}
 	HttpRequest with_on_finish_callback(on_finish_callback_t on_finish) const {
 		HttpRequest res = *this;
 		res.on_finish = on_finish;
@@ -112,6 +117,7 @@ struct NetworkSessionList { // one instance per thread
 		std::string orig_url;
 		HttpRequest::on_finish_callback_t on_finish;
 		SinkContext *sink_ctx;
+		struct curl_slist *headers; // freed with the handle
 	};
 	std::vector<RequestInternal> curl_requests; // {curl context, corresponding result, error buffer}
 

@@ -107,6 +107,19 @@ class Mutex { // the REAL system/cpu_limit.cpp locks one
 };
 extern bool var_app_suspended;
 extern float var_afk_time;
+// Glasstube boot loading indicator (scene_switcher.cpp Menu_boot_loading_draw): theme tokens and shape primitives
+#include <cmath>
+struct ThemeTokens {
+	uint32_t bg = 0, acc = 0, acc_soft_on_bg = 0;
+};
+inline const ThemeTokens &theme_cur() {
+	static ThemeTokens t;
+	return t;
+}
+namespace modern {
+inline void circle(float, float, float, u32) {}
+inline void ring(float, float, float, float, u32, float = 0, float = 360) {}
+} // namespace modern
 #include "system/cpu_limit.hpp" // REAL: add_cpu_limit / remove_cpu_limit / CPU_LIMIT (uses var_is_new3ds)
 // REAL Menu_exit() (extracted) needs these; recorded by the test
 Handle threadGetHandle(Thread thread);

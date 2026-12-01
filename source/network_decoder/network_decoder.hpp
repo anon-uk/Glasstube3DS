@@ -64,6 +64,8 @@ template <typename T> class output_buffer {
 		if (full()) {
 			return false;
 		}
+		// Glasstube: producer and consumer run on different cores; the frame data must be visible before the new head
+		__sync_synchronize();
 		head = (head == num ? 0 : head + 1);
 		return true;
 	}
@@ -71,12 +73,14 @@ template <typename T> class output_buffer {
 		if (empty()) {
 			return NULL;
 		}
+		__sync_synchronize(); // pairs with push(): read the slot only after seeing the head that published it
 		return buffer[tail];
 	}
 	bool pop() {
 		if (empty()) {
 			return false;
 		}
+		__sync_synchronize(); // the consumer is done with the slot before the producer may see it free
 		tail = (tail == num ? 0 : tail + 1);
 		return true;
 	}
@@ -138,6 +142,7 @@ class NetworkDecoderFilterData {
 	double input_time_base = 0;
 	double initial_timestamp = -1;
 	int64_t received_frame_num = 0;
+	int output_sample_rate = 44100; // filter graph output rate (= the decoder rate, Glasstube)
 
 	void deinit();
 	Result_with_string init(AVCodecContext *audio_context);

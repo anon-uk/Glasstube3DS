@@ -70,11 +70,16 @@ int pthread_once(pthread_once_t *once_control, void (*init_routine)(void)) {
 		} else {
 			next = val;
 		}
-	} while (__strex((s32 *)&once_control->status, val));
+	} while (__strex((s32 *)&once_control->status, next)); // Glasstube: stored `val`, so RUNNING was never set
 
 	if (val == PTHREAD_ONCE_NOT_RUN) {
 		init_routine();
+		__dmb();
 		once_control->status = PTHREAD_ONCE_FINISHED;
+	} else {
+		while (once_control->status != PTHREAD_ONCE_FINISHED) { // another thread is running init_routine
+			svcSleepThread(100000);
+		}
 	}
 	__dmb();
 	return 0;
@@ -125,8 +130,10 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_
 	FakePthreadTrampoline *trampoline = new FakePthreadTrampoline;
 	trampoline->start_routine = start_routine;
 	trampoline->arg = arg;
+	// Glasstube: joinable (was detached: libctru frees a detached thread when it exits, and pthread_join then used
+	// the freed Thread). pthread_join frees it.
 	handle = threadCreate(fake_pthread_entry, trampoline, DEF_STACKSIZE, DEF_THREAD_PRIORITY_LOW,
-	                      util_fake_pthread_enabled_core_list[util_fake_pthread_core_offset], true);
+	                      util_fake_pthread_enabled_core_list[util_fake_pthread_core_offset], false);
 	if (!handle) {
 		delete trampoline;
 	}
@@ -149,6 +156,7 @@ int pthread_join(pthread_t thread, void **__value_ptr) {
 	while (true) {
 		int result = threadJoin((Thread)thread, U64_MAX);
 		if (result == 0) {
+			threadFree((Thread)thread);
 			return 0;
 		}
 	}

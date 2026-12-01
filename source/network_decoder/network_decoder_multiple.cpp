@@ -245,9 +245,11 @@ NetworkMultipleDecoder::PacketType NetworkMultipleDecoder::next_decode_type() {
 		live_failure_pending = true;
 	}
 	if (res == PacketType::EoF) {
+		bool locked = false; // Glasstube: the loop can end without taking the lock (interrupt / last fragment)
 		while (!initer_exit_request && !interrupt && seq_using + 1 < seq_num) {
 			fragments_lock.lock();
 			if (fragments.count(seq_using + 1)) {
+				locked = true;
 				break;
 			}
 			fragments_lock.unlock();
@@ -261,7 +263,7 @@ NetworkMultipleDecoder::PacketType NetworkMultipleDecoder::next_decode_type() {
 
 		if (interrupt || initer_exit_request) {
 			res = PacketType::INTERRUPTED;
-		} else if (seq_using + 1 >= seq_num) {
+		} else if (seq_using + 1 >= seq_num || !locked) {
 			res = PacketType::EoF;
 		} else {
 			decoder.change_ffmpeg_io_data(fragments[seq_using + 1],
@@ -270,7 +272,9 @@ NetworkMultipleDecoder::PacketType NetworkMultipleDecoder::next_decode_type() {
 			res = decoder.next_decode_type();
 			// Util_log_save("net-mul", "after change ffmpeg res : " + std::to_string((int) res));
 		}
-		fragments_lock.unlock();
+		if (locked) {
+			fragments_lock.unlock();
+		}
 	}
 	return res;
 }
@@ -406,11 +410,13 @@ void NetworkMultipleDecoder::livestream_initer_thread_func() {
 				logger.caution("net/live-init", "init err : " + result.error_description);
 				video_stream->quit_request = true;
 				audio_stream->quit_request = true;
+				tmp_ffmpeg_data.deinit(false); // Glasstube: the format / IO contexts leaked on every failed fragment
 				continue;
 			} else if (decoder.interrupt) {
 				logger.caution("net/live-init", "init interrupt but not err : " + result.error_description);
 				video_stream->quit_request = true;
 				audio_stream->quit_request = true;
+				tmp_ffmpeg_data.deinit(false); // Glasstube: the format / IO contexts leaked on every failed fragment
 				continue;
 			} else if (result.code == 0) {
 				if (video_stream->seq_head != -1) {
@@ -445,6 +451,7 @@ void NetworkMultipleDecoder::livestream_initer_thread_func() {
 					seq_num = 0;
 				}
 				both_stream->quit_request = true;
+				tmp_ffmpeg_data.deinit(false);
 				continue;
 			}
 			both_stream->disable_interrupt = false;

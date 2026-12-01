@@ -58,6 +58,21 @@ static void Menu_data_root_draw(const std::string &top, const std::string &botto
 	Draw_xy_centered(bottom, 0, 320, 0, 240, 0.5, 0.5, POCKET_DARK_TEXT);
 	Draw_apply_draw();
 }
+// Glasstube: Material 3 Expressive style loading indicator, top-left of the top screen: a primary-container disc
+// with a primary arc that sweeps around while it grows and shrinks. Everything else is the theme ground.
+static void Menu_boot_loading_draw(u64 elapsed_ms) {
+	const ThemeTokens &t = theme_cur();
+	const float cx = 22, cy = 22, r = 13;
+	float phase = (elapsed_ms % 1333) / 1333.0f;                 // one grow/shrink cycle
+	float sweep = 40 + 230 * (0.5f - 0.5f * cosf(phase * 6.2832f)); // 40..270 degrees
+	float head = (elapsed_ms % 1000) * 0.36f + phase * 360;        // rotation
+	Draw_frame_ready();
+	Draw_screen_ready(0, t.bg);
+	modern::circle(cx, cy, r, t.acc_soft_on_bg);
+	modern::ring(cx, cy, r - 3, 3.5f, t.acc, head, head + sweep);
+	Draw_screen_ready(1, t.bg);
+	Draw_apply_draw();
+}
 static bool Menu_data_root_gate(void) {
 	freeze_diag::phase("main:data_root");
 	data_root::Layout layout = {DEF_PREDECESSOR_MAIN_DIR, DEF_DATA_ROOT_STAGE_DIR, DEF_MAIN_DIR};
@@ -201,7 +216,8 @@ bool Menu_init(void) {
 	}
 #endif
 
-	Util_expl_init();
+	// Glasstube: the file explorer is never shown (Util_expl_set_show_flag has no caller); its thread is not started
+	// Util_expl_init();
 	Extfont_init();
 	for (int i = 0; i < FONT_BLOCK_NUM; i++) {
 		Extfont_request_extfont_status(i, true);
@@ -216,24 +232,38 @@ bool Menu_init(void) {
 
 	// Get Wi-Fi state from shared memory #0x1FF81067
 	var_wifi_state = *(u8 *)0x1FF81067;
-	// Wait for the 3DS's Wi-Fi to (hopefully) hurry up.
-	int tries = 0;
-	while (var_wifi_state != 2) {
-		tries++;
-		if (tries > 20) {
-			break;
-		}
-		// Enable Wi-Fi in case the user disabled it for whatever reason.
-		if (tries < 2) {
-			Util_cset_set_wifi_state(true);
-		}
-		// Sleep for one second. This will keep running until the console finally connects, or if we exceed 20 tries.
-		usleep(1000000);
-		// Fetch the updated Wi-Fi state
-		var_wifi_state = *(u8 *)0x1FF81067;
-		if (var_wifi_state == 2) {
-			// Sometimes takes a bit longer to actually have connectivity for some reason.
-			usleep(2500000);
+	// Wait for the 3DS's Wi-Fi to (hopefully) hurry up. Glasstube: one frame per vsync with a small loading indicator
+	// in the top-left corner and APT serviced (it was up to 22.5 s of black screen in blocking sleeps); B skips the
+	// wait (offline / Downloads).
+	{
+		const u64 started = osGetTime();
+		u64 connected_at = 0;
+		bool wifi_requested = false;
+		while (aptMainLoop()) {
+			var_wifi_state = *(u8 *)0x1FF81067;
+			u64 elapsed = osGetTime() - started;
+			if (var_wifi_state == 2) {
+				if (!connected_at) {
+					connected_at = osGetTime();
+				}
+				// connectivity often lags the connected state a little
+				if (osGetTime() - connected_at >= 1500) {
+					break;
+				}
+			} else if (elapsed >= 20000) {
+				break;
+			}
+			if (!wifi_requested) { // enable Wi-Fi in case the user disabled it
+				wifi_requested = true;
+				if (var_wifi_state != 2) {
+					Util_cset_set_wifi_state(true);
+				}
+			}
+			hidScanInput();
+			if (hidKeysDown() & KEY_B) {
+				break;
+			}
+			Menu_boot_loading_draw(osGetTime() - started);
 		}
 	}
 
@@ -386,7 +416,7 @@ void Menu_exit(void) {
 	Liked_exit();
 	// add here
 
-	Util_expl_exit();
+	// Util_expl_exit(); (not started, see Util_expl_init above)
 	Extfont_exit();
 
 	thumbnail_downloader_thread_exit_request();

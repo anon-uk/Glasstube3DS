@@ -49,7 +49,8 @@ GRAPHICS	:=	gfx
 ROMFS		:=	romfs
 LIBRARY := library
 GFXBUILD	:=	$(ROMFS)/gfx
-TIME := $(shell date +"%Y-%m-%d %H:%M:%S %Z")
+# Glasstube: the commit time, not the wall clock, so rebuilding the same commit gives the same flags (ccache)
+TIME := $(shell git log -1 --format=%cd --date=format:"%Y-%m-%d %H:%M:%S" 2>/dev/null || echo unknown)
 #---------------------------------------------------------------------------------
 APP_VER					:= 84
 APP_TITLE				:= FourthTube
@@ -101,7 +102,7 @@ DIAG_PRODUCT_CODE			:= CTR-GLT
 # v0.MINOR.MICRO; the CIA title version is MINOR << 10 | MICRO. This makerom (v0.19) ignores -minor and puts -ver into
 # the 4-bit micro field (APP_VER 84 -> title version 4 in r14a), so diag CIAs pass -major MINOR -micro MICRO.
 OPENTUBE_VERSION_MINOR			:= 3
-OPENTUBE_VERSION_MICRO			:= 2
+OPENTUBE_VERSION_MICRO			:= 3
 DIAG_UNIQUE_ID				:= 0xBF7A3
 GIT_SHA					:= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 GIT_DIRTY				:= $(shell git diff --quiet 2>/dev/null || echo -dirty)
@@ -379,6 +380,7 @@ $(OBJDIRS)	:
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(TARGET).3dsx $(OUTPUT).smdh $(TARGET).elf $(TARGET)_dev.cia
+	@rm -fr $(DIAG_BUILD) $(DIAG_TARGET).3dsx $(DIAG_TARGET).cia $(DIAG_TARGET).elf $(DIAG_TARGET).smdh
 
 #---------------------------------------------------------------------------------
 $(GFXBUILD)/%.t3x	$(BUILD)/%.h	:	%.t3s
