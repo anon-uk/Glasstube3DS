@@ -144,7 +144,10 @@ bool thumbnail_is_available(int handle) {
 	if (handle == -1) {
 		return false;
 	}
-	return thumbnail_is_available(requests[handle].url); // TODO : lock
+	resource_lock.lock(); // Glasstube: `requests` can be reallocated by thumbnail_request() on another thread
+	std::string url = requests[handle].url;
+	resource_lock.unlock();
+	return thumbnail_is_available(url);
 }
 
 int thumbnail_get_status_code(const std::string &url) {
@@ -160,7 +163,10 @@ int thumbnail_get_status_code(int handle) {
 	if (handle == -1) {
 		return false;
 	}
-	return thumbnail_get_status_code(requests[handle].url);
+	resource_lock.lock();
+	std::string url = requests[handle].url;
+	resource_lock.unlock();
+	return thumbnail_get_status_code(url);
 }
 
 void thumbnail_get_dimensions(int handle, int *width, int *height) {

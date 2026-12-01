@@ -179,6 +179,7 @@ Result_with_string NetworkDecoderFFmpegIOData::init_(int type, NetworkDecoder *p
 	io_context[type] = avio_alloc_context(buffer, NETWORK_BUFFER_SIZE, 0, opaque[type], read_network_stream, NULL,
 	                                      seek_network_stream);
 	if (!io_context[type]) {
+		av_free(buffer); // not owned by anything yet
 		result.error_description = "IO context allocation failed";
 		result.code = DEF_ERR_OUT_OF_MEMORY;
 		result.string = DEF_ERR_OUT_OF_MEMORY_STR;
@@ -198,7 +199,7 @@ Result_with_string NetworkDecoderFFmpegIOData::init_(int type, NetworkDecoder *p
 		goto fail;
 	}
 	ffmpeg_result = avformat_find_stream_info(format_context[type], NULL);
-	if (!format_context[type]) {
+	if (ffmpeg_result < 0) { // Glasstube: the result was never checked (the test was on the context pointer)
 		result.error_description = "avformat_find_stream_info() failed " + std::to_string(ffmpeg_result);
 		goto fail;
 	}
@@ -496,8 +497,13 @@ Result_with_string NetworkDecoderFilterData::init(AVCodecContext *audio_context)
 
 		// aformat
 		AVFilterContext *audio_format_filter;
+		// Glasstube: output at the decoder's own rate and layout. swr_context and NDSP are configured from the
+		// decoder (sample_rate / channels); the old fixed 44100 Hz stereo made 48 kHz streams play ~8.8% fast and
+		// fed mono streams as stereo.
+		output_sample_rate = audio_context->sample_rate > 0 ? audio_context->sample_rate : 44100;
+		uint64_t out_layout = av_get_default_channel_layout(audio_context->channels > 0 ? audio_context->channels : 2);
 		snprintf(option_buffer, 256, "sample_fmts=%s:sample_rates=%d:channel_layouts=0x%" PRIx64,
-		         av_get_sample_fmt_name(audio_context->sample_fmt), 44100, (uint64_t)AV_CH_LAYOUT_STEREO);
+		         av_get_sample_fmt_name(audio_context->sample_fmt), output_sample_rate, out_layout);
 		ffmpeg_result =
 		    avfilter_graph_create_filter(&audio_format_filter, aformat, NULL, option_buffer, NULL, audio_filter_graph);
 		if (ffmpeg_result < 0) {
@@ -570,7 +576,7 @@ Result_with_string NetworkDecoderFilterData::pull_audio_frame(double *out_pts) {
 		result.error_description = "av_buffersink_get_frame() failed : " + std::to_string(ffmpeg_result);
 		return result;
 	}
-	*out_pts = initial_timestamp + (double)received_frame_num / 44100 * tempo;
+	*out_pts = initial_timestamp + (double)received_frame_num / output_sample_rate * tempo;
 	received_frame_num += output_frame->nb_samples;
 	return result;
 }

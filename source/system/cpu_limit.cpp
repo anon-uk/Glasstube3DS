@@ -12,8 +12,13 @@ void add_cpu_limit(int limit) {
 }
 void remove_cpu_limit(int limit) {
 	cpu_limits_lock.lock();
-	cpu_limits.erase(cpu_limits.find(limit));
-	APT_SetAppCpuTimeLimit(*cpu_limits.begin());
+	auto it = cpu_limits.find(limit); // Glasstube: unbalanced remove / empty set were undefined behaviour
+	if (it != cpu_limits.end()) {
+		cpu_limits.erase(it);
+	}
+	if (!cpu_limits.empty()) {
+		APT_SetAppCpuTimeLimit(*cpu_limits.begin());
+	}
 	cpu_limits_lock.unlock();
 }
 int get_cpu_limit() {

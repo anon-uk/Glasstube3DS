@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "util/freeze_diag.hpp"
@@ -15,13 +16,22 @@
 static volatile bool exiting = false;
 
 static std::vector<NetworkSessionList *> deinit_list;
+static Mutex deinit_list_lock; // init()/deinit() run on many threads (Glasstube)
 
 void NetworkSessionList::init() {
 	inited = true;
-	deinit_list.push_back(this);
+	deinit_list_lock.lock();
+	if (std::find(deinit_list.begin(), deinit_list.end(), this) == deinit_list.end()) {
+		deinit_list.push_back(this);
+	}
+	deinit_list_lock.unlock();
 }
 void NetworkSessionList::deinit() {
 	inited = false;
+	// a deinited list (e.g. OAuth::exit) must not stay registered: at_exit() would touch it after it is gone
+	deinit_list_lock.lock();
+	deinit_list.erase(std::remove(deinit_list.begin(), deinit_list.end(), this), deinit_list.end());
+	deinit_list_lock.unlock();
 
 	// curl cleanup
 	if (curl_multi) {
@@ -33,10 +43,13 @@ void NetworkSessionList::init_owned() { inited = true; }
 void NetworkSessionList::cleanup_owned() { deinit(); }
 void NetworkSessionList::exit_request() { exiting = true; }
 void NetworkSessionList::at_exit() {
-	for (auto session_list : deinit_list) {
+	deinit_list_lock.lock();
+	std::vector<NetworkSessionList *> lists = deinit_list;
+	deinit_list.clear();
+	deinit_list_lock.unlock();
+	for (auto session_list : lists) {
 		session_list->deinit();
 	}
-	deinit_list.clear();
 }
 
 static std::string remove_leading_whitespaces(std::string str) {
@@ -209,7 +222,7 @@ void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkRes
 	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, request_headers_list);
 
 	curl_multi_add_handle(curl_multi, curl);
-	curl_requests.push_back({curl, res, curl_errbuf, request.url, request.on_finish, sink_ctx});
+	curl_requests.push_back({curl, res, curl_errbuf, request.url, request.on_finish, sink_ctx, request_headers_list});
 }
 CURLMcode NetworkSessionList::curl_perform_requests() {
 	auto read_multi_info = [this]() {
@@ -297,6 +310,7 @@ void NetworkSessionList::curl_clear_requests() {
 		// aborted" on exit): the buffer must outlive curl_easy_cleanup()
 		curl_multi_remove_handle(curl_multi, i.curl);
 		curl_easy_cleanup(i.curl);
+		curl_slist_free_all(i.headers); // Glasstube: leaked on every request before
 		free(i.errbuf);
 		delete i.sink_ctx;
 	}
@@ -324,7 +338,7 @@ std::vector<NetworkResult> NetworkSessionList::perform(const std::vector<HttpReq
 	std::vector<NetworkResult> results(requests.size());
 
 	if (!this->inited) {
-		for (auto result : results) {
+		for (auto &result : results) { // by reference: the copy discarded fail/error
 			result.fail = true;
 			result.error = "invalid session list";
 		}

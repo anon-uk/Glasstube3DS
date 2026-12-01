@@ -112,6 +112,7 @@ struct NetworkSessionList { // one instance per thread
 		std::string orig_url;
 		HttpRequest::on_finish_callback_t on_finish;
 		SinkContext *sink_ctx;
+		struct curl_slist *headers; // freed with the handle
 	};
 	std::vector<RequestInternal> curl_requests; // {curl context, corresponding result, error buffer}
 
