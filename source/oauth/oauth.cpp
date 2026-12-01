@@ -69,6 +69,7 @@ void init() {
 void exit() {
 	save_tokens();
 	if (session_list) {
+		session_list->cleanup_owned(); // Glasstube: deinit + unregister before delete (at_exit touched the freed list)
 		delete session_list;
 		session_list = nullptr;
 	}
@@ -271,7 +272,7 @@ void refresh_access_token() {
 	fetch_library_data();
 }
 
-RJson fetch_browse_data(const std::string &browse_id) {
+RJson fetch_browse_data(rapidjson::Document &json_root, const std::string &browse_id) {
 	if (!is_authenticated()) {
 		return RJson();
 	}
@@ -288,7 +289,6 @@ RJson fetch_browse_data(const std::string &browse_id) {
 	}
 
 	response.data.push_back('\0');
-	static rapidjson::Document json_root;
 	std::string error;
 	RJson data = RJson::parse(json_root, (char *)response.data.data(), error);
 
@@ -300,7 +300,8 @@ RJson fetch_browse_data(const std::string &browse_id) {
 	return data;
 }
 
-RJson fetch_browse_data_with_continuation(const std::string &browse_id, const std::string &continuation_token) {
+RJson fetch_browse_data_with_continuation(rapidjson::Document &json_root_continuation, const std::string &browse_id,
+                                          const std::string &continuation_token) {
 	if (!is_authenticated()) {
 		return RJson();
 	}
@@ -317,7 +318,6 @@ RJson fetch_browse_data_with_continuation(const std::string &browse_id, const st
 	}
 
 	response.data.push_back('\0');
-	static rapidjson::Document json_root_continuation;
 	std::string error;
 	RJson data = RJson::parse(json_root_continuation, (char *)response.data.data(), error);
 
@@ -371,15 +371,24 @@ std::string get_user_handle() { return user_handle; }
 
 std::string get_user_subscriber_count() { return user_subscriber_count; }
 
-static void encrypt_decrypt_data(std::vector<u8> &data) {
+// AES-CTR with the console-unique keyslot 0x0D. Glasstube: a fresh random IV per save, stored in front of the data
+// after TOKEN_FILE_MAGIC (the same all-zero IV for every save leaked the XOR of two token files); files without the
+// magic are the old zero-IV format and still load.
+static const char TOKEN_FILE_MAGIC[4] = {'G', 'T', 'K', '1'};
+static bool encrypt_decrypt_data(std::vector<u8> &data, const u8 *iv_in) {
 	size_t original_size = data.size();
 	size_t padded_size = (original_size + 15) & ~15;
 	data.resize(padded_size, 0);
 
 	u8 iv[16];
-	memset(iv, 0, sizeof(iv));
+	memcpy(iv, iv_in, sizeof(iv));
 
-	PS_EncryptDecryptAes(padded_size, data.data(), data.data(), PS_ALGORITHM_CTR_ENC, PS_KEYSLOT_0D, iv);
+	Result r = PS_EncryptDecryptAes(padded_size, data.data(), data.data(), PS_ALGORITHM_CTR_ENC, PS_KEYSLOT_0D, iv);
+	if (R_FAILED(r)) {
+		logger.error("OAuth", "PS_EncryptDecryptAes failed " + std::to_string(r));
+		return false;
+	}
+	return true;
 }
 
 void save_tokens() {
@@ -389,10 +398,17 @@ void save_tokens() {
 	                   "<subscriber_count>" + user_subscriber_count + "</subscriber_count>\n";
 
 	std::vector<u8> encrypted_data(data.begin(), data.end());
-	encrypt_decrypt_data(encrypted_data);
+	u8 iv[16];
+	if (R_FAILED(PS_GenerateRandomBytes(iv, sizeof(iv))) || !encrypt_decrypt_data(encrypted_data, iv)) {
+		logger.error("OAuth", "tokens not saved (encryption failed)");
+		return; // never write the tokens in clear
+	}
+	std::vector<u8> file(TOKEN_FILE_MAGIC, TOKEN_FILE_MAGIC + 4);
+	file.insert(file.end(), iv, iv + 16);
+	file.insert(file.end(), encrypted_data.begin(), encrypted_data.end());
 
 	std::string file_path = DEF_MAIN_DIR + "oauth_tokens";
-	Path(file_path).write_file(encrypted_data.data(), encrypted_data.size());
+	Path(file_path).write_file(file.data(), file.size());
 }
 
 void load_tokens() {
@@ -408,7 +424,14 @@ void load_tokens() {
 
 	buffer.resize(read_size);
 
-	encrypt_decrypt_data(buffer);
+	u8 iv[16] = {0};
+	if (buffer.size() >= 20 && memcmp(buffer.data(), TOKEN_FILE_MAGIC, 4) == 0) {
+		memcpy(iv, buffer.data() + 4, 16);
+		buffer.erase(buffer.begin(), buffer.begin() + 20);
+	} // else: the old format, encrypted with an all-zero IV
+	if (!encrypt_decrypt_data(buffer, iv)) {
+		return;
+	}
 
 	buffer.push_back('\0');
 

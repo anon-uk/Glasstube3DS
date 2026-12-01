@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <strings.h>
 #include "headers.hpp"
 #include "network_io.hpp"
 #include "util/freeze_diag.hpp"
@@ -168,6 +169,41 @@ static int curl_debug_callback_func(CURL *handle, curl_infotype type, char *data
 	return 0;
 }
 
+// Glasstube: requests carrying OAuth credentials (the token endpoints, or an Authorization header) verify the server
+// against the bundled Google Trust Services roots; they used to go out with peer verification off like everything
+// else. Other requests keep the old behaviour so a wrong console clock cannot break browsing and playback.
+static std::string google_roots_pem;
+static Mutex google_roots_lock;
+static bool google_roots_loaded = false;
+static const std::string &google_roots() {
+	google_roots_lock.lock();
+	if (!google_roots_loaded) {
+		google_roots_loaded = true;
+		FILE *f = fopen("romfs:/cert/google_roots.pem", "rb");
+		if (f) {
+			char buf[4096];
+			size_t n;
+			while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+				google_roots_pem.append(buf, n);
+			}
+			fclose(f);
+		}
+	}
+	google_roots_lock.unlock();
+	return google_roots_pem;
+}
+static bool carries_credentials(const HttpRequest &request) {
+	if (request.url.find("/o/oauth2/") != std::string::npos) {
+		return true;
+	}
+	for (auto &h : request.headers) {
+		if (strcasecmp(h.first.c_str(), "Authorization") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkResult *res) {
 	if (!curl_multi) {
 		curl_multi = curl_multi_init();
@@ -176,6 +212,18 @@ void NetworkSessionList::curl_add_request(const HttpRequest &request, NetworkRes
 	CURL *curl;
 	curl = curl_easy_init();
 	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+	if (carries_credentials(request)) {
+		const std::string &roots = google_roots();
+		if (!roots.empty()) {
+			struct curl_blob ca;
+			ca.data = (void *)roots.data();
+			ca.len = roots.size();
+			ca.flags = CURL_BLOB_COPY;
+			curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &ca);
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+			curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+		}
+	}
 	curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 102400L);
 	curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "br");
 	curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
