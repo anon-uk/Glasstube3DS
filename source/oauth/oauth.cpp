@@ -48,7 +48,7 @@ static NetworkSessionList &get_session() {
 static Mutex session_lock;
 static NetworkResult locked_perform(const HttpRequest &request) {
 	session_lock.lock();
-	NetworkResult res = locked_perform(request);
+	NetworkResult res = get_session().perform(request);
 	session_lock.unlock();
 	return res;
 }

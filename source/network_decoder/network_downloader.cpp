@@ -225,97 +225,79 @@ static std::string remove_url_parameter(const std::string &url, const std::strin
 static bool is_transient_http_status(int code) {
 	return code == 408 || code == 425 || code == 429 || (code >= 500 && code <= 599);
 }
-// waits 0.3 s, 0.6 s, 1.2 s ... for retry `attempt` (0-based), returning early on exit / quit
-static void retry_backoff(int attempt, volatile bool &exit_requested, NetworkStream *stream) {
-	if (attempt < 0) {
-		attempt = 0;
-	}
-	if (attempt > 4) {
-		attempt = 4;
-	}
-	for (int waited = 0; waited < (300 << attempt) && !exit_requested && !stream->quit_request; waited += 20) {
-		usleep(20000);
-	}
+static u64 monotonic_ms() {
+	return svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000);
 }
 void NetworkStreamDownloader::downloader_thread() {
 	while (!thread_exit_requested) {
-		size_t cur_stream_index =
-		    (size_t)-1; // the index of the stream on which we will perform a download in this loop
+		NetworkStream *cur_stream = NULL;
+		u64 initial_head = 0;
+		u64 block_reading = 0;
+		u64 window_end = 0;
+		u64 now = monotonic_ms();
 		streams_lock.lock();
-		// back up 'read_head's as those can be changed from another thread
-		std::vector<u64> read_heads(streams.size());
-		for (size_t i = 0; i < streams.size(); i++) {
-			if (streams[i]) {
-				read_heads[i] = streams[i]->read_head;
-			}
-		}
 
 		// find the stream to download next
 		double margin_percentage_min = 1000;
-		for (size_t i = 0; i < streams.size(); i++) {
-			if (!streams[i]) {
+		for (auto &stream : streams) {
+			if (!stream) {
 				continue;
 			}
-			if (streams[i]->quit_request) {
-				delete streams[i];
-				streams[i] = NULL;
+			if (stream->quit_request) {
+				delete stream;
+				stream = NULL;
 				continue;
 			}
-			if (streams[i]->error) {
+			if (stream->error || stream->local || stream->suspend_request) {
 				continue;
 			}
-			if (streams[i]->local) {
-				continue; // offline playback: served from the SD file, never downloaded
-			}
-			if (streams[i]->suspend_request) {
-				continue;
-			}
-			if (!streams[i]->ready) {
-				cur_stream_index = i;
+			if (!stream->ready) {
+				if (!stream->retry.can_request(0, now)) {
+					continue;
+				}
+				cur_stream = stream;
+				initial_head = block_reading = window_end = 0;
 				break;
 			}
-			if (streams[i]->whole_download) {
-				continue; // its entire content should already be downloaded
+			u64 head = stream->read_head; // decoder can move this while we plan the request
+			if (stream->whole_download || head >= stream->len) {
+				continue;
 			}
 
 			int forward_buffer_block_num =
-			    std::max<int>(2, (stream_cache_cap(streams[i]) - 1) * var_forward_buffer_ratio); // block #0 is always kept
-			u64 read_head_block = read_heads[i] / BLOCK_SIZE;
+			    std::max<int>(2, (stream_cache_cap(stream) - 1) * var_forward_buffer_ratio); // block #0 is always kept
+			u64 read_head_block = head / BLOCK_SIZE;
+			u64 stream_window_end = std::min(stream->block_num, read_head_block + forward_buffer_block_num);
 			u64 first_not_downloaded_block = read_head_block;
-			while (first_not_downloaded_block < streams[i]->block_num &&
-			       streams[i]->downloaded_data.count(first_not_downloaded_block)) {
+			while (first_not_downloaded_block < stream_window_end &&
+			       stream->downloaded_data.count(first_not_downloaded_block)) {
 				first_not_downloaded_block++;
-				if (first_not_downloaded_block == read_head_block + forward_buffer_block_num) {
-					break;
-				}
 			}
-			if (first_not_downloaded_block == streams[i]->block_num) {
+			if (first_not_downloaded_block == stream_window_end ||
+			    !stream->retry.can_request(first_not_downloaded_block, now)) {
 				continue;
-			}
-			if (first_not_downloaded_block == read_head_block + forward_buffer_block_num) {
-				continue; // no need to download this stream for now
 			}
 
 			double margin_percentage;
 			if (first_not_downloaded_block == read_head_block) {
 				margin_percentage = 0;
 			} else {
-				margin_percentage =
-				    (double)(first_not_downloaded_block * BLOCK_SIZE - read_heads[i]) / streams[i]->len * 100;
+				margin_percentage = (double)(first_not_downloaded_block * BLOCK_SIZE - head) / stream->len * 100;
 			}
 			if (margin_percentage_min > margin_percentage) {
 				margin_percentage_min = margin_percentage;
-				cur_stream_index = i;
+				cur_stream = stream;
+				initial_head = head;
+				block_reading = first_not_downloaded_block;
+				window_end = stream_window_end;
 			}
 		}
+		streams_lock.unlock();
 
-		if (cur_stream_index == (size_t)-1) {
-			streams_lock.unlock();
+		if (!cur_stream) {
 			usleep(20000);
 			continue;
 		}
-		NetworkStream *cur_stream = streams[cur_stream_index];
-		streams_lock.unlock();
 
 		confirm_thread_network_session_list_inited();
 		// whole download
@@ -375,63 +357,40 @@ void NetworkStreamDownloader::downloader_thread() {
 				}
 			}
 		} else {
-			u64 block_reading = read_heads[cur_stream_index] / BLOCK_SIZE;
-			if (cur_stream->ready) {
-				while (block_reading < cur_stream->block_num && cur_stream->downloaded_data.count(block_reading)) {
-					block_reading++;
-				}
-				if (block_reading == cur_stream->block_num) { // something unexpected happened
-					logger.error(LOG_THREAD_STR, "unexpected error (trying to read beyond the end of the stream)");
-					cur_stream->evidence.note_failure(playback_diag::Cause::READ_BEYOND_END, 0,
-					                                  block_reading * BLOCK_SIZE, 0, 0, 0, cur_stream->read_head,
-					                                  cur_stream->len, "read beyond end");
-					cur_stream->error = true;
-					continue;
-				}
-			}
-			// Util_log_save("net/dl", "dl next : " + std::to_string(cur_stream_index) + " " +
-			// std::to_string(block_reading));
-
 			// Glasstube: fetch a run of up to MAX_RUN_BLOCKS consecutive missing blocks in one request (inside the
 			// forward buffer window) instead of one 256 KiB block per request: each request costs a round trip plus
 			// the server's time to first byte, which dominated throughput on 3DS Wi-Fi.
 			u64 run_blocks = 1;
 			u64 max_run = var_is_new3ds ? MAX_RUN_BLOCKS : 2;
-			if (cur_stream->ready && cur_stream->len) {
-				int forward_buffer_block_num =
-				    std::max<int>(2, (stream_cache_cap(cur_stream) - 1) * var_forward_buffer_ratio);
-				u64 window_end = read_heads[cur_stream_index] / BLOCK_SIZE + forward_buffer_block_num;
-				while (run_blocks < max_run && block_reading + run_blocks < cur_stream->block_num &&
-				       block_reading + run_blocks < window_end &&
-				       !cur_stream->downloaded_data.count(block_reading + run_blocks)) {
-					run_blocks++;
-				}
+			while (run_blocks < max_run && block_reading + run_blocks < window_end &&
+			       !cur_stream->downloaded_data.count(block_reading + run_blocks)) {
+				run_blocks++;
 			}
 			u64 start = block_reading * BLOCK_SIZE;
-			u64 end = cur_stream->ready ? std::min((block_reading + run_blocks) * BLOCK_SIZE, cur_stream->len)
-			                            : (block_reading + 1) * BLOCK_SIZE;
+			u64 end = (block_reading + run_blocks) * BLOCK_SIZE;
+			if (cur_stream->len) {
+				end = std::min(end, cur_stream->len);
+			}
 			u64 expected_len = end - start;
 
 			auto &session_list = cur_stream->session_list ? *cur_stream->session_list : thread_network_session_list;
 			// Glasstube: give up an in-flight range as soon as it is no longer wanted (stream closed, app exit, or the
 			// reader seeked well outside it) instead of finishing up to 1 MiB first; an abort is not a failure
 			bool aborted = false;
-			auto should_abort = [this, cur_stream, start, end, &aborted]() {
-				u64 head = cur_stream->read_head;
-				bool off_range = cur_stream->ready && (head + 2 * BLOCK_SIZE < start || head >= end + 2 * BLOCK_SIZE);
-				aborted = thread_exit_requested || cur_stream->quit_request || off_range;
+			auto should_abort = [this, cur_stream, initial_head, end, &aborted]() {
+				aborted = thread_exit_requested || cur_stream->quit_request ||
+				          (cur_stream->ready &&
+				           stream_request::range_is_obsolete(initial_head, cur_stream->read_head, end, 2 * BLOCK_SIZE));
 				return aborted;
 			};
-			// length not sure -> use Range header to get the size (slower)
-			auto result =
-			    cur_stream->len == 0
-			        ? session_list.perform(HttpRequest::GET(
-			              cur_stream->url,
-			              {{"Range", "bytes=" + std::to_string(start) + "-" + std::to_string(end - 1)}}).with_should_abort(should_abort))
-			        : session_list.perform(HttpRequest::GET(
-			              cur_stream->url + "&range=" + std::to_string(start) + "-" + std::to_string(end - 1), {})
-			                                   .with_should_abort(should_abort));
-			if (aborted && result.fail) {
+			// Use the Range header to discover the stream length when it is unknown.
+			std::string byte_range = std::to_string(start) + "-" + std::to_string(end - 1);
+			HttpRequest request = cur_stream->len == 0
+			                          ? HttpRequest::GET(cur_stream->url, {{"Range", "bytes=" + byte_range}})
+			                          : HttpRequest::GET(cur_stream->url + "&range=" + byte_range, {});
+			request.should_abort = should_abort;
+			auto result = session_list.perform(request);
+			if (aborted || should_abort()) {
 				continue; // the next round picks the block the reader needs now
 			}
 			if (result.redirected_url != "") {
@@ -439,50 +398,34 @@ void NetworkStreamDownloader::downloader_thread() {
 			}
 
 			if (!result.fail && result.status_code_is_success()) {
+				u64 total = cur_stream->len;
 				if (cur_stream->len == 0) {
-					auto content_range_str = result.get_header("Content-Range");
-					char *slash = strchr(content_range_str.c_str(), '/');
-					bool ok = false;
-					if (slash) {
-						char *end;
-						cur_stream->len = strtoll(slash + 1, &end, 10);
-						if (!*end) {
-							ok = true;
-							cur_stream->block_num = NetworkStream::get_block_num(cur_stream->len);
-						} else {
-							logger.error(LOG_THREAD_STR, "failed to parse Content-Range : " + std::string(slash + 1));
-						}
-					} else {
-						logger.error(LOG_THREAD_STR,
-						             "no slash in Content-Range response header : " + content_range_str);
-					}
-					if (!ok) {
+					total = stream_request::content_range_total(result.get_header("Content-Range"));
+					if (!total) {
+						logger.error(LOG_THREAD_STR, "missing or invalid Content-Range total");
 						cur_stream->evidence.note_failure(playback_diag::Cause::LENGTH_UNKNOWN, result.status_code,
 						                                  start, end - 1, expected_len, result.data.size(),
 						                                  cur_stream->read_head, cur_stream->len,
 						                                  "content-range unparsable");
-						cur_stream->error = true;
+						cur_stream->error = !cur_stream->retry.failed(monotonic_ms());
+						continue;
 					}
+					// A short first block is complete only if the reported stream ends there.
+					end = std::min(end, total);
+					expected_len = end - start;
 				} else if (!cur_stream->content_length_checked) {
 					// diagnostic evidence: does the server's total length agree with the `clen` we were given?
-					auto content_range_str = result.get_header("Content-Range");
-					const char *slash = strchr(content_range_str.c_str(), '/');
-					if (slash) {
-						char *end_ptr;
-						u64 total = strtoull(slash + 1, &end_ptr, 10);
-						if (!*end_ptr && total) {
-							cur_stream->content_length_checked = true;
-							if (total != cur_stream->len) {
-								cur_stream->evidence.note_length_mismatch(total);
-								logger.error(LOG_THREAD_STR, "length mismatch : clen " +
-								                                 std::to_string(cur_stream->len) +
-								                                 " vs Content-Range " + std::to_string(total));
-							}
+					u64 reported_total = stream_request::content_range_total(result.get_header("Content-Range"));
+					if (reported_total) {
+						cur_stream->content_length_checked = true;
+						if (reported_total != total) {
+							cur_stream->evidence.note_length_mismatch(reported_total);
+							logger.error(LOG_THREAD_STR, "length mismatch : clen " + std::to_string(total) +
+							                                 " vs Content-Range " + std::to_string(reported_total));
 						}
 					}
 				}
-				if (cur_stream->ready && run_blocks > 1 && result.data.size() != expected_len &&
-				    result.data.size() >= BLOCK_SIZE && result.data.size() < expected_len) {
+				if (run_blocks > 1 && result.data.size() >= BLOCK_SIZE && result.data.size() < expected_len) {
 					// short reply to a multi-block range: keep the complete blocks, fetch the rest next time
 					u64 full = result.data.size() / BLOCK_SIZE;
 					logger.warning(LOG_THREAD_STR, "short range reply, keeping " + std::to_string(full) + " of " +
@@ -491,22 +434,21 @@ void NetworkStreamDownloader::downloader_thread() {
 					result.data.resize(full * BLOCK_SIZE);
 					expected_len = result.data.size();
 				}
-				if (cur_stream->ready && result.data.size() != expected_len) {
+				if (result.data.size() != expected_len) {
 					logger.error(LOG_THREAD_STR, "size discrepancy : " + std::to_string(expected_len) + " -> " +
 					                                 std::to_string(result.data.size()));
 					cur_stream->evidence.note_failure(playback_diag::Cause::SIZE_MISMATCH, result.status_code, start,
 					                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
 					                                  cur_stream->len, "size discrepancy");
-					if (cur_stream->retry_cnt_left) {
-						retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
-						              cur_stream);
-						cur_stream->retry_cnt_left--;
-					} else {
-						cur_stream->error = true;
-					}
+					cur_stream->error = !cur_stream->retry.failed(monotonic_ms());
 					continue;
 				}
-				cur_stream->retry_cnt_left = NetworkStream::RETRY_CNT_MAX;
+				cur_stream->retry.succeeded();
+				if (!cur_stream->len) {
+					cur_stream->len = total;
+					cur_stream->block_num = NetworkStream::get_block_num(total);
+					cur_stream->content_length_checked = true;
+				}
 				if (run_blocks <= 1) {
 					cur_stream->set_data(block_reading, std::move(result.data)); // data isn't accessed further down so we can move it
 				} else {
@@ -522,25 +464,13 @@ void NetworkStreamDownloader::downloader_thread() {
 				cur_stream->evidence.note_failure(playback_diag::Cause::HTTP_STATUS, result.status_code, start,
 				                                  end - 1, expected_len, result.data.size(), cur_stream->read_head,
 				                                  cur_stream->len, "");
-				if (is_transient_http_status(result.status_code) && cur_stream->retry_cnt_left) {
-					retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
-					              cur_stream);
-					cur_stream->retry_cnt_left--;
-				} else {
-					cur_stream->error = true;
-				}
+				cur_stream->error =
+				    !is_transient_http_status(result.status_code) || !cur_stream->retry.failed(monotonic_ms());
 			} else {
 				logger.error("net/dl", "access failed : " + result.error);
 				cur_stream->evidence.note_failure(playback_diag::Cause::TRANSPORT, 0, start, end - 1, expected_len,
 				                                  0, cur_stream->read_head, cur_stream->len, result.error);
-				if (cur_stream->retry_cnt_left) {
-					// Glasstube: back off (0.3 s, 0.6 s, 1.2 s) so a short Wi-Fi drop does not use up every retry
-					retry_backoff(NetworkStream::RETRY_CNT_MAX - cur_stream->retry_cnt_left, thread_exit_requested,
-					              cur_stream);
-					cur_stream->retry_cnt_left--;
-				} else {
-					cur_stream->error = true;
-				}
+				cur_stream->error = !cur_stream->retry.failed(monotonic_ms());
 			}
 		}
 	}

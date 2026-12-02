@@ -7,6 +7,7 @@
 #include "system/libctru_wrapper.hpp"
 #include "network_io.hpp"
 #include "playback_diag.hpp"
+#include "stream_request.hpp"
 
 // one instance per one url (once constructed, the url is not changeable)
 struct NetworkStream {
@@ -16,7 +17,6 @@ struct NetworkStream {
 	// Glasstube: audio-only streams cache at most this many blocks (2 MiB = minutes of AAC); 0 = the model default
 	static constexpr u64 AUDIO_MAX_CACHE_BLOCKS = 8;
 	u64 cache_blocks_cap = 0;
-	static constexpr int RETRY_CNT_MAX = 3; // Glasstube: was 1 (transport failures now back off between tries)
 	static u64 get_block_num(u64 size) { return (size + BLOCK_SIZE - 1) / BLOCK_SIZE; }
 
 	std::string url;
@@ -26,13 +26,13 @@ struct NetworkStream {
 	std::map<u64, std::vector<u8>> downloaded_data;
 	bool whole_download = false;
 	NetworkSessionList *session_list = NULL;
+	stream_request::Retry retry; // downloader thread only
 
 	// anything above here is not supposed to be used from outside network_downloader.cpp and network_downloader.hpp
 	volatile bool ready = false;
 	volatile bool suspend_request = false;
 	volatile bool quit_request = false;
 	volatile bool error = false;
-	volatile int retry_cnt_left = RETRY_CNT_MAX;
 	volatile u64 read_head = 0;
 	const char *volatile network_waiting_status = NULL;
 	bool disable_interrupt = false;

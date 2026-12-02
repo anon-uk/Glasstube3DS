@@ -32,6 +32,10 @@ jobs:
         /tmp/host_tests/test_frame_presenter
         c++ -std=c++17 -O1 -Wall -Wextra $SAN -Isource tests/host/test_timedtext.cpp -o /tmp/host_tests/test_timedtext
         /tmp/host_tests/test_timedtext
+        c++ -std=c++17 -O1 -Wall -Wextra $SAN -Itests/host/network_downloader_stubs -Ilibrary/libcurl/include -Isource \
+          tests/host/test_network_downloader.cpp source/network_decoder/network_downloader.cpp \
+          source/network_decoder/playback_diag.cpp source/util/freeze_diag.cpp -o /tmp/host_tests/test_network_downloader
+        /tmp/host_tests/test_network_downloader
 
   build:
     needs: host-tests
