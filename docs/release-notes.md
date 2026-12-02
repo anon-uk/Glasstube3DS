@@ -1,13 +1,22 @@
-## Glasstube 0.3.3
+## Glasstube 0.3.4
 
 A fork of [OpenTube](https://github.com/krsvc/OpenTube) v0.16.2, which is a fork of [FourthTube](https://github.com/erievs/FourthTube).
 
 ### Install with FBI
 Open **Remote Install > Scan QR Code** in FBI and scan this code (also attached as `install-qr.png`), or download `Glasstube.cia` and install it from the SD card.
 
-![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.3.3/docs/images/install-qr.png)
+![Scan in FBI to install Glasstube](https://raw.githubusercontent.com/anon-uk/Glasstube3DS/v0.3.4/docs/images/install-qr.png)
 
 Glasstube installs as its own title (`000400000BF7A300`) next to FourthTube and OpenTube. On first start it copies an existing OpenTube data folder (`/3ds/opentube/`) once into `/3ds/Glasstube/`. The OpenTube folder is only read, never changed.
+
+### 0.3.4
+
+- **Streaming:** Playback fills its buffer ahead of the current position. Seeking can still cancel an obsolete request. An incomplete first response is retried before playback starts, and audio can keep downloading while video waits to retry.
+- **Sign-in:** Fixed a hang in the shared login request handler. Access tokens now refresh as they near expiry.
+- **Captions:** Signed-in playback reads caption tracks from the video response. Captions also support older timed-text responses and lines without word timings.
+- **Memory and interface:** Audio-only streams use a smaller cache. Idle sheets redraw on input or animation, and lists update thumbnail priorities when the visible range changes.
+
+If you already have the CIA installed, check **Settings > Update**. Homebrew Launcher users can replace `Glasstube.3dsx` manually.
 
 ### 0.3.3
 Brings back the 0.3.0 changes (reverted in 0.3.1), now with the audio fix from 0.3.2:
